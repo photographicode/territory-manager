@@ -28,9 +28,11 @@ export default function App() {
   const [page, setPage] = useState<Stage | null>(null);
   // A boundary file sent from the territory dashboard opens on the Boundary step.
   const [incoming, setIncoming] = useState<Incoming | null>(null);
+  // Say "ready" only once the saved project is loaded: names sent before that were dropped (update skips a null project).
+  const loaded = api.project !== null;
   useEffect(
     () =>
-      listenForHandoff(
+      loaded ? listenForHandoff(
         (i) => {
           setIncoming(i);
           setPage('boundary');
@@ -46,8 +48,8 @@ export default function App() {
           setPage('cards');
           setTimeout(() => alert(note), 0);
         },
-      ),
-    [update],
+      ) : undefined,
+    [update, loaded],
   );
   if (!api.project) return <div className="loading">Loading…</div>;
   const p = api.project;
