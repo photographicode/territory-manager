@@ -29,7 +29,7 @@ export interface Landmark {
   box: [number, number];
 }
 
-export const MAX_LANDMARKS = 4;
+export const MAX_LANDMARKS = 6;
 
 export interface Reservation {
   for: string;
