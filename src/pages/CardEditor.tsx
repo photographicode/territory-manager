@@ -36,14 +36,17 @@ export default function CardEditor({ project, update }: PageProps) {
   const setMarks = (fn: (l: Landmark[]) => Landmark[], undoable = false) =>
     update((p) => ({ ...p, territories: p.territories.map((x) => (x.id === t.id ? { ...x, landmarks: fn(x.landmarks ?? []) } : x)) }), undoable);
   const [arranged, setArranged] = useState('');
-  /** Re-place the landmark boxes on these cards; one Undo puts them all back. */
-  function arrange(ids: string[]) {
+  // A box still on its own spot was never placed: new from the naming link.
+  const fresh = (l: Landmark) => !!l.text.trim() && l.box[0] === l.at[0] && l.box[1] === l.at[1];
+  const unplaced = project.territories.filter((x) => x.landmarks?.some(fresh)).map((x) => x.id);
+  /** Re-place the landmark boxes on these cards (only the unplaced ones with `onlyNew`); one Undo puts them all back. */
+  function arrange(ids: string[], onlyNew = false) {
     let touching = 0;
     let cards = 0;
     const next = new Map<string, Landmark[]>();
     for (const x of project.territories) {
       if (!ids.includes(x.id) || !x.landmarks?.some((l) => l.text.trim())) continue;
-      const r = arrangeLandmarks(x.geometry, x.landmarks, landmarkBox, CARD_MAP.w, CARD_MAP.h, mapMargin(x));
+      const r = arrangeLandmarks(x.geometry, x.landmarks, landmarkBox, CARD_MAP.w, CARD_MAP.h, mapMargin(x), onlyNew ? (l) => !fresh(l) : undefined);
       touching += r.touching;
       cards++;
       next.set(x.id, r.marks);
@@ -170,6 +173,11 @@ export default function CardEditor({ project, update }: PageProps) {
             <button className="btn ghost" onClick={() => arrange(project.territories.map((x) => x.id))} title="Arrange the boxes on every card">
               Arrange all cards
             </button>
+            {unplaced.length > 0 && (
+              <button className="btn" onClick={() => arrange(unplaced, true)} title="Place only the boxes still sitting on their spot; boxes you placed stay">
+                Place {unplaced.length === 1 ? 'the new box' : `new boxes on ${unplaced.length} cards`}
+              </button>
+            )}
           </div>
         )}
         {arranged && (

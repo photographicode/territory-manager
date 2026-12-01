@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { listenForHandoff, type Incoming } from './handoff';
 import { applyNames } from './names';
+import { arrangeLandmarks } from './card/arrange';
+import { CARD_MAP, landmarkBox, mapMargin } from './card/render';
 import { useProject, type ProjectApi } from './store';
 import type { Stage } from './types';
 import { Icon, type IconName } from './icons';
@@ -42,8 +44,16 @@ export default function App() {
           let note = '';
           update((p) => {
             const r = applyNames(p, names);
-            note = `${r.named} territories named, ${r.marks} landmarks added.${r.missing.length ? ` No territory numbered ${r.missing.slice(0, 10).join(', ')}.` : ''} Press "Arrange all cards" to move the landmark boxes clear of the territories.`;
-            return r.project;
+            // New landmarks start with their box on the spot: place those beside the territory, keep the others where they are.
+            const fresh = (l: { at: [number, number]; box: [number, number] }) => l.box[0] === l.at[0] && l.box[1] === l.at[1];
+            let arranged = 0;
+            const territories = r.project.territories.map((t) => {
+              if (!t.landmarks?.some((l) => l.text.trim() && fresh(l))) return t;
+              arranged++;
+              return { ...t, landmarks: arrangeLandmarks(t.geometry, t.landmarks, landmarkBox, CARD_MAP.w, CARD_MAP.h, mapMargin(t), (l) => !fresh(l)).marks };
+            });
+            note = `${r.named} territories named, ${r.marks} landmarks added.${r.missing.length ? ` No territory numbered ${r.missing.slice(0, 10).join(', ')}.` : ''}${arranged ? ` New landmark boxes placed on ${arranged} card${arranged === 1 ? '' : 's'}; boxes you placed are unchanged.` : ''}`;
+            return { ...r.project, territories };
           }, true);
           setPage('cards');
           setTimeout(() => alert(note), 0);
