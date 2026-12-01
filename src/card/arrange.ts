@@ -22,7 +22,7 @@ const crosses = (a: XY, b: XY, c: XY, d: XY) => side(a, b, c) !== side(a, b, d) 
  * New `box` positions for `marks`. `size` gives each label's box in card pixels, `W`×`H` is the card map and
  * `margin` the share kept clear around the territory (as the card map is fitted). Also says which boxes still touch the territory.
  */
-export function arrangeLandmarks(area: Area, marks: Landmark[], size: (text: string) => XY, W: number, H: number, margin: number): { marks: Landmark[]; touching: number } {
+export function arrangeLandmarks(area: Area, marks: Landmark[], size: (text: string) => XY, W: number, H: number, margin: number, keep: (l: Landmark) => boolean = () => false): { marks: Landmark[]; touching: number } {
   const pts = rings(area).flat(2) as XY[];
   const X = pts.map((p) => mx(p[0]));
   const Y = pts.map((p) => my(p[1]));
@@ -46,10 +46,16 @@ export function arrangeLandmarks(area: Area, marks: Landmark[], size: (text: str
   };
   const named = marks.filter((l) => l.text.trim());
   const dots = named.map((l) => toPx(l.at));
-  const placed: Rect[] = [];
+  // Boxes to keep stay where they are; the others are placed around them.
+  const placed: Rect[] = named.filter(keep).map((l) => {
+    const [w, h] = size(l.text);
+    const [x, y] = toPx(l.box);
+    return { x: x - w / 2, y: y - h / 2, w, h };
+  });
   let touching = 0;
   const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w + GAP && b.x < a.x + a.w + GAP && a.y < b.y + b.h + GAP && b.y < a.y + a.h + GAP;
   const out = named.map((l, i) => {
+    if (keep(l)) return l;
     const [w, h] = size(l.text);
     const [px, py] = dots[i];
     let best: Rect | null = null;

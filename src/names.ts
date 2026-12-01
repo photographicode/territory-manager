@@ -1,6 +1,6 @@
 // Names a congregation wrote on its naming link, applied to the project: the locality of each territory, and its
-// marked junctions or landmarks as card landmarks (the first MAX_LANDMARKS; boxes start on the spot, so press
-// "Arrange all cards" afterwards to move them clear of the territory).
+// marked junctions or landmarks as card landmarks (the first MAX_LANDMARKS; new boxes start on the spot and the app
+// then places them beside the territory).
 import type { NamedTerritory } from './handoff';
 import { MAX_LANDMARKS, type Project } from './types';
 
