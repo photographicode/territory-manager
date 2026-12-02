@@ -14,7 +14,9 @@ export default function BoundaryStep({ project, update, go, incoming }: PageProp
   const layer = useRef<L.LayerGroup>();
   const [shapes, setShapes] = useState<ImportedShape[] | null>(null);
   // Congregation named in a request opened from the dashboard; it is saved once the file is used.
-  const [fromRequest, setFromRequest] = useState('');
+  const [fromRequest, setFromRequest] = useState<{ congregation: string; request?: string } | null>(null);
+  // The robot's draft (auto-draft.kml) is always imported as territories, so that choice is made for the owner.
+  const autoImport = useRef(false);
   const task = useTask();
 
   useEffect(() => {
@@ -44,13 +46,22 @@ export default function BoundaryStep({ project, update, go, incoming }: PageProp
   }
 
   useEffect(() => {
+    if (shapes && autoImport.current) {
+      autoImport.current = false;
+      importAsTerritories();
+    }
+  }, [shapes]); // eslint-disable-line react-hooks/exhaustive-deps -- runs once per imported draft
+
+  useEffect(() => {
     if (!incoming) return;
-    setFromRequest(incoming.congregation);
+    setFromRequest({ congregation: incoming.congregation, request: incoming.request });
+    autoImport.current = /^auto-draft/i.test(incoming.file.name);
     void onFile(incoming.file);
   }, [incoming]); // eslint-disable-line react-hooks/exhaustive-deps -- onFile is recreated each render
 
   /** Settings with the requesting congregation's name, when the file came from a request. */
-  const named = (settings: typeof project.settings) => (fromRequest ? { ...settings, congregation: fromRequest } : settings);
+  const named = (settings: typeof project.settings) =>
+    fromRequest ? { ...settings, congregation: fromRequest.congregation || settings.congregation, requestId: fromRequest.request ?? settings.requestId } : settings;
 
   function useAsBoundary() {
     if (!shapes) return;
@@ -99,7 +110,7 @@ export default function BoundaryStep({ project, update, go, incoming }: PageProp
         </p>
         {fromRequest && shapes && (
           <p className="warn">
-            Boundary from the request of <b>{fromRequest}</b>. Using it replaces the boundary of the project open here; download a Backup first if
+            Boundary from the request of <b>{fromRequest.congregation}</b>. Using it replaces the boundary of the project open here; download a Backup first if
             you need that one.
           </p>
         )}
