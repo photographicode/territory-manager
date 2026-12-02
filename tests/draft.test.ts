@@ -58,7 +58,8 @@ describe('request wishes', () => {
   });
   it('splits a placemark name into number and locality', () => {
     expect(nameParts('Territory 12 - Market Road', 1)).toEqual({ number: '12', locality: 'Market Road' });
-    expect(nameParts('House to House 3', 7)).toEqual({ number: '7', locality: 'House to House 3' });
+    expect(nameParts('House to House 3', 7)).toEqual({ number: '3', locality: '' });
+    expect(nameParts('Market Road', 7)).toEqual({ number: '7', locality: 'Market Road' });
     expect(nameParts('5', 1)).toEqual({ number: '5', locality: '' });
   });
 });

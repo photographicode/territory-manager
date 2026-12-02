@@ -1327,6 +1327,8 @@ export function splitStages(boundary: Area, osm: OsmData, opt: SplitOptions): Sp
         return kept.map((p, i) => ({ ...p, g: dissolve(polygonsOf(filled[i])) }));
       },
     },
+    // Last: no spikes or slits, lines that run into or out of a territory and stop.
+    { name: 'Tidying borders', weight: 1, run: (ps) => ps.map((p) => ({ ...p, g: toJsts(despike(toArea(p.g))) })) },
   ];
 }
 
@@ -1372,7 +1374,7 @@ export function despike(a: Area): Area {
 }
 
 export const toResults = (ps: Piece[]): SplitResult[] =>
-  ps.map((p) => ({ geometry: despike(toArea(p.g)), buildings: p.n, ...(p.straight ? { straightCut: true } : {}) }));
+  ps.map((p) => ({ geometry: toArea(p.g), buildings: p.n, ...(p.straight ? { straightCut: true } : {}) }));
 export const fromResults = (rs: SplitResult[]): Piece[] =>
   rs.map((r) => ({ g: toJsts(r.geometry), n: r.buildings, ...(r.straightCut ? { straight: true } : {}) }));
 
