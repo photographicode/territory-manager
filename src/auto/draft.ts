@@ -111,7 +111,10 @@ export function mergeIdeas(ts: Pick<Territory, 'number' | 'buildings' | 'geometr
 /** "Territory 12 - Market Road" → number 12, locality Market Road; anything else keeps its place in the sweep. */
 export function nameParts(name: string, fallback: number): { number: string; locality: string } {
   const m = /^\s*(?:territory|terr?\.?|t)?\s*#?\s*(\d+[a-z]?)\s*(?:[-–:.,]\s*(.*))?$/i.exec(name);
-  return m ? { number: m[1], locality: (m[2] ?? '').trim() } : { number: String(fallback), locality: name.trim() };
+  if (m) return { number: m[1], locality: (m[2] ?? '').trim() };
+  // "House to House 84": the number at the end; the words before it are a label, not a locality.
+  const end = /(\d+[a-z]?)\s*$/i.exec(name);
+  return end ? { number: end[1], locality: '' } : { number: String(fallback), locality: name.trim() };
 }
 
 export function draftProject(
@@ -126,8 +129,12 @@ export function draftProject(
   let territories: Territory[];
   if (kept) {
     // Their own territories: keep every shape, count its houses and fill in only a missing locality name.
+    const taken = new Set<string>();
     territories = sweepOrder(wish.shapes!).map((s, i) => {
       const n = nameParts(s.name, i + 1);
+      // Two shapes with the same number keep the first; the other gets its place in the sweep, marked so it is checked.
+      if (taken.has(n.number)) n.number = `${i + 1}?`;
+      taken.add(n.number);
       return { id: uid(), number: n.number, locality: n.locality || suggestLocality(s.geometry, osm.places, 'en'), geometry: s.geometry, buildings: index.count(clean(toJsts(s.geometry))) };
     });
   } else {
@@ -155,6 +162,8 @@ export function draftProject(
   const warnings: string[] = [];
   if (wish.count && !kept && territories.length !== wish.count)
     warnings.push(`You asked for ${wish.count} territories; the roads allowed ${territories.length}.`);
+  if (wish.count && !kept && opt.max > LEARNED.mergeUpTo)
+    warnings.push(`${wish.count} territories gives about ${Math.round((opt.min + opt.max) / 2)} houses in each; hand-drawn ones hold ${LEARNED.min}–${LEARNED.max}.`);
   if (wish.count && !kept && opt.min < LEARNED.tooFew) warnings.push(`${wish.count} territories leaves only about ${Math.round((opt.min + opt.max) / 2)} houses in each.`);
   if (kept) {
     /* their own shapes: no style notes */
