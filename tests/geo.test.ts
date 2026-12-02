@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decodeArea, encodeArea } from '../src/geo/codec';
-import { mergeAreas, refineAreas, splitByLine } from '../src/geo/core';
+import { despike, mergeAreas, refineAreas, splitByLine } from '../src/geo/core';
 import type { Area, Assignment, OsmData, Territory } from '../src/types';
 import { s13Rows, serviceYearOf } from '../src/card/s13';
 
@@ -11,7 +11,7 @@ describe('QR outline codec', () => {
     const back = decodeArea(encodeArea(square));
     expect(back.type).toBe('Polygon');
     const c = (back as GeoJSON.Polygon).coordinates[0];
-    expect(c).toHaveLength(5);
+    expect(c.every(([x, y]) => x === 76.3 || x === 76.31 || y === 9.88 || y === 9.89)).toBe(true); // all on the square's edges
     expect(c[1][0]).toBeCloseTo(76.31, 5);
     expect(c[2][1]).toBeCloseTo(9.89, 5);
   });
@@ -174,5 +174,18 @@ describe('S-13 record', () => {
     expect(rows[1].slots).toHaveLength(1);
     expect(rows[1].last).toBe('');
     expect(rows[2].slots).toHaveLength(0);
+  });
+});
+
+describe('despike', () => {
+  it('removes a spike out and a slit in, and keeps the square', () => {
+    const spiky: Area = { type: 'Polygon', coordinates: [[[76.3, 9.88], [76.305, 9.88], [76.305, 9.87], [76.3051, 9.88], [76.31, 9.88], [76.31, 9.89], [76.305, 9.89], [76.305, 9.885], [76.3049, 9.89], [76.3, 9.89], [76.3, 9.88]]] };
+    const c = (despike(spiky) as GeoJSON.Polygon).coordinates[0];
+    expect(c.every(([, y]) => y >= 9.88 && y <= 9.89)).toBe(true);
+    expect(c.some(([x, y]) => x === 76.305 && y === 9.885)).toBe(false);
+    expect(c.every(([x, y]) => x === 76.3 || x === 76.31 || y === 9.88 || y === 9.89)).toBe(true); // all on the square's edges
+  });
+  it('leaves an ordinary outline alone', () => {
+    expect(despike(square)).toEqual(square);
   });
 });

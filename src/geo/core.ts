@@ -247,6 +247,7 @@ function segDist2(px: number, py: number, [x1, y1, x2, y2]: number[]) {
 function neighbourLengths(pieces: Piece[], beat: Beat = noBeat, only?: (x: number, y: number) => boolean): Map<number, number>[] {
   const CELL = 0.0005; // ~55 m
   const TOL2 = 3e-6 ** 2;
+  const STEP = 0.0001; // ~11 m
   const grid = new Map<string, { s: number[]; owner: number }[]>();
   const segs = pieces.map((p) => segmentsOf(p.g));
   segs.forEach((list, owner) => {
@@ -263,14 +264,18 @@ function neighbourLengths(pieces: Piece[], beat: Beat = noBeat, only?: (x: numbe
   segs.forEach((list, i) => {
     beat(`Finding neighbours: piece ${i + 1} of ${pieces.length}`, i / pieces.length);
     for (const s of list) {
-      const mx = (s[0] + s[2]) / 2;
-      const my = (s[1] + s[3]) / 2;
-      if (only && !only(mx, my)) continue;
-      const hit = new Set<number>();
-      for (const c of grid.get(`${Math.floor(mx / CELL)}:${Math.floor(my / CELL)}`) ?? [])
-        if (c.owner !== i && !hit.has(c.owner) && segDist2(mx, my, c.s) < TOL2) hit.add(c.owner);
+      // Long segments are checked in short parts: a long edge often runs along several pieces in turn.
       const len = Math.hypot(s[2] - s[0], s[3] - s[1]);
-      for (const j of hit) seen[i].set(j, (seen[i].get(j) ?? 0) + len);
+      const parts = Math.max(1, Math.ceil(len / STEP));
+      for (let k = 0; k < parts; k++) {
+        const mx = s[0] + ((s[2] - s[0]) * (k + 0.5)) / parts;
+        const my = s[1] + ((s[3] - s[1]) * (k + 0.5)) / parts;
+        if (only && !only(mx, my)) continue;
+        const hit = new Set<number>();
+        for (const c of grid.get(`${Math.floor(mx / CELL)}:${Math.floor(my / CELL)}`) ?? [])
+          if (c.owner !== i && !hit.has(c.owner) && segDist2(mx, my, c.s) < TOL2) hit.add(c.owner);
+        for (const j of hit) seen[i].set(j, (seen[i].get(j) ?? 0) + len / parts);
+      }
     }
   });
   // Each side measured the border from its own segments; use the longer of the two, on both sides.
@@ -616,8 +621,11 @@ function evenOut(
   secondary: G[] = [],
   evenBy: 'area' | 'houses' | 'both' = 'houses',
   wet: G[] = [],
+  /** House counts a territory may have. With them, blocks may also move just for rounder shapes while both sides stay within them. */
+  bounds?: { min: number; max: number },
 ): Piece[] {
   const byArea = evenBy !== 'houses';
+  const band = byArea ? undefined : bounds;
   const k = ps.length;
   if (k < 2) return ps;
   // Ground means land: lakes kept inside the territories don't count towards their area.
@@ -847,7 +855,8 @@ function evenOut(
 
   // Straighten borders: a block goes to the neighbour it borders more than its own territory when that
   // makes the border shorter (borders along main and secondary roads count as shorter), while both
-  // territories stay within 10% of average, or the move evens them out. This takes out the jigsaw tabs
+  // territories stay within the house bounds (without bounds: within 10% of average), or the move
+  // evens them out. This takes out the jigsaw tabs
   // and staircases that evening out sizes block by block leaves, so borders follow whole streets.
   const straighten = (beat: Beat) => {
     const avg = size.reduce((a, b) => a + b, 0) / k || 1;
@@ -867,7 +876,8 @@ function evenOut(
           if (t === from || c - own <= best) continue;
           const nf = size[from] - b.w;
           const nt = size[t] + b.w;
-          if (!((nf >= avg * 0.9 && nt <= avg * 1.1) || nf >= nt)) continue;
+          const ok = band ? nf >= Math.min(band.min, size[from]) && nt <= Math.max(band.max, size[t]) : (nf >= avg * 0.9 && nt <= avg * 1.1) || nf >= nt;
+          if (!ok) continue;
           [to, best] = [t, c - own];
         }
         if (to < 0 || !staysWhole(blocks, nbs, from, i)) return;
@@ -885,7 +895,7 @@ function evenOut(
 
   settleEmpty();
   reconnect();
-  smooth(blocks, nbs, members, size, part(beat, 0.7, 0.8), majorNbs);
+  smooth(blocks, nbs, members, size, part(beat, 0.7, 0.8), majorNbs, band);
   settleEmpty();
   straighten(part(beat, 0.8, 0.85));
   settleEmpty();
@@ -940,8 +950,28 @@ function smooth(
   size: number[],
   beat: Beat,
   majorNbs: Map<number, number>[] = blocks.map(() => new Map()),
+  /** Sizes within which blocks may move just for tidier shapes; default within 8% of average. */
+  band?: { min: number; max: number },
 ) {
   const avg = size.reduce((a, b) => a + b, 0) / size.length || 1;
+  // A hairline sliver can seem to share its whole outline with the blocks on both sides, and they with
+  // each other, which makes the shape scores below drift; no block may share more border than it has.
+  nbs = nbs.map((m) => new Map(m));
+  blocks.forEach((b, i) => {
+    const p = b.g.getLength();
+    let sum = 0;
+    for (const len of nbs[i].values()) sum += len;
+    if (sum > p) for (const [j, len] of nbs[i]) nbs[i].set(j, (len * p) / sum);
+  });
+  nbs.forEach((m, i) =>
+    m.forEach((len, j) => {
+      const v = Math.min(len, nbs[j].get(i) ?? 0);
+      m.set(j, v);
+      nbs[j].set(i, v);
+    }),
+  );
+  const lo = band?.min ?? avg * 0.92;
+  const hi = band?.max ?? avg * 1.08;
   const perim = blocks.map((b) => b.g.getLength());
   const barea = blocks.map((b) => b.g.getArea());
   // Area and outline length per territory, kept up to date so shape changes can be scored without geometry.
@@ -963,7 +993,7 @@ function smooth(
     for (const i of order) {
       const b = blocks[i];
       const from = b.owner;
-      if (!b.w || members[from].size <= 1) continue;
+      if ((!b.w && !band) || members[from].size <= 1) continue;
       const shared = new Map<number, number>();
       const sharedMajor = new Map<number, number>();
       let own = 0;
@@ -982,11 +1012,11 @@ function smooth(
       let best = 0;
       let next = { la: 0, lt: 0 };
       for (const [t, len] of shared) {
-        const gain = size[from] - size[t] - b.w; // > 0: the two end up closer in size
+        const gain = b.w ? size[from] - size[t] - b.w : 0; // > 0: the two end up closer in size
         // Only join across ordinary streets, never across a railway, river or main road.
         if ((len - (sharedMajor.get(t) ?? 0)) / perim[i] < 0.25) continue;
-        // Moves that don't even out sizes are only for tidier shapes, and only while both stay near average.
-        const inBand = size[from] - b.w >= avg * 0.92 && size[t] + b.w <= avg * 1.08;
+        // Moves that don't even out sizes are only for tidier shapes, and only while both stay in the band.
+        const inBand = size[from] - b.w >= lo && size[t] + b.w <= hi;
         if (gain <= 0 && !inBand) continue;
         // How the two outlines change if the block moves, and what that does to their shapes.
         const la = outline[from] + perim[i] - 2 * own;
@@ -1051,7 +1081,11 @@ const M = 1 / 111320;
 function narrowParts(g: G, r: number): G[] {
   try {
     const opened = g.buffer(-r, 4).buffer(r * 1.05, 4);
-    return polygonsOf(g.difference(opened)).filter((s) => s.getArea() >= 4 * r * r && s.getLength() / 2 >= 6 * r);
+    // Long strips only; a hairline tail (on average under a fifth of the width across) counts however little ground it has.
+    return polygonsOf(g.difference(opened)).filter((s) => {
+      const len = s.getLength() / 2;
+      return len >= 6 * r && (s.getArea() >= 4 * r * r || s.getArea() / len < r / 5);
+    });
   } catch {
     return [];
   }
@@ -1156,7 +1190,7 @@ export interface SplitStage {
  */
 export function splitStages(boundary: Area, osm: OsmData, opt: SplitOptions): SplitStage[] {
   const index = new BuildingIndex(osm.buildings);
-  const area = clean(toJsts(boundary));
+  const area = clean(toJsts(despike(boundary)));
   const byLevel = [0, 1, 2, 3].map((lv) =>
     opt.levels[lv]
       ? osm.lines.filter((l) => l.level === lv && l.coords.length > 1).map((l) => factory.createLineString(l.coords.map(([x, y]) => new Coordinate(x, y))))
@@ -1273,7 +1307,9 @@ export function splitStages(boundary: Area, osm: OsmData, opt: SplitOptions): Sp
         // Lakes kept inside territories are found again here, so they don't count as ground.
         const wet = keepWater && opt.evenBy && opt.evenBy !== 'houses' ? bigWater(area, osm.water, part(beat, 0, 0.05)) : [];
         const sub = wet.length ? part(beat, 0.05, 1) : beat;
-        return evenOut(ps, allRoads, index, sub, opt.levels[0] ? byLevel[0] : [], opt.levels[1] ? byLevel[1] : [], opt.evenBy ?? 'houses', wet);
+        // An exact number of territories asks for even sizes; otherwise any size from min to max will do.
+        const bounds = opt.count ? undefined : { min: opt.min, max: opt.max };
+        return evenOut(ps, allRoads, index, sub, opt.levels[0] ? byLevel[0] : [], opt.levels[1] ? byLevel[1] : [], opt.evenBy ?? 'houses', wet, bounds);
       },
     },
     ...(opt.trimStrips === false ? [] : [{ name: 'Removing narrow strips', weight: 1, run: (ps: Piece[], beat: Beat) => trimStrips(ps, index, beat) }]),
@@ -1287,14 +1323,56 @@ export function splitStages(boundary: Area, osm: OsmData, opt: SplitOptions): Sp
           area,
           beat,
         );
-        return kept.map((p, i) => ({ ...p, g: filled[i] }));
+        // Close hairline gaps left inside a territory where pieces cut separately almost meet.
+        return kept.map((p, i) => ({ ...p, g: dissolve(polygonsOf(filled[i])) }));
       },
     },
   ];
 }
 
+/** A corner sharper than this (degrees) is a spike or slit: the outline goes out and comes straight back. */
+const SPIKE_DEG = 4;
+type Ring = number[][];
+/** Drop the tips of spikes and slits from a ring, again until none is left; a ring that would vanish stays as it was. */
+function despikeRing(ring: Ring): Ring {
+  const kx = Math.cos(((ring[0]?.[1] ?? 0) * Math.PI) / 180);
+  let pts = ring.slice(0, -1);
+  const cos = Math.cos((SPIKE_DEG * Math.PI) / 180);
+  for (let changed = true; changed && pts.length > 3; ) {
+    changed = false;
+    const next: Ring = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = next.length ? next[next.length - 1] : pts[(i + pts.length - 1) % pts.length];
+      const [b, c] = [pts[i], pts[(i + 1) % pts.length]];
+      const u = [(a[0] - b[0]) * kx, a[1] - b[1]];
+      const v = [(c[0] - b[0]) * kx, c[1] - b[1]];
+      const lu = Math.hypot(u[0], u[1]);
+      const lv = Math.hypot(v[0], v[1]);
+      // Repeated points and sharp tips go; everything else stays.
+      if (!lu || !lv || (u[0] * v[0] + u[1] * v[1]) / (lu * lv) > cos) {
+        changed = true;
+        continue;
+      }
+      next.push(b);
+    }
+    if (next.length < 3) return ring;
+    pts = next;
+  }
+  return [...pts, pts[0]];
+}
+/** Remove spikes and slits: lines that run into or out of a territory and stop, which no one would draw by hand. */
+export function despike(a: Area): Area {
+  const polys = (a.type === 'Polygon' ? [a.coordinates] : a.coordinates).map((poly) => poly.map(despikeRing));
+  const out: Area = a.type === 'Polygon' ? { type: 'Polygon', coordinates: polys[0] } : { type: 'MultiPolygon', coordinates: polys };
+  const g = toJsts(out);
+  // Removing a tip can, rarely, make an outline cross itself; then repair it, and keep the original if that loses ground.
+  if (g.isValid()) return out;
+  const fixed = clean(g);
+  return Math.abs(fixed.getArea() - toJsts(a).getArea()) < toJsts(a).getArea() * 0.01 ? toArea(fixed) : a;
+}
+
 export const toResults = (ps: Piece[]): SplitResult[] =>
-  ps.map((p) => ({ geometry: toArea(p.g), buildings: p.n, ...(p.straight ? { straightCut: true } : {}) }));
+  ps.map((p) => ({ geometry: despike(toArea(p.g)), buildings: p.n, ...(p.straight ? { straightCut: true } : {}) }));
 export const fromResults = (rs: SplitResult[]): Piece[] =>
   rs.map((r) => ({ g: toJsts(r.geometry), n: r.buildings, ...(r.straightCut ? { straight: true } : {}) }));
 

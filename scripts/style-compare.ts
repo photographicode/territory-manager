@@ -13,9 +13,15 @@ const fc = kml(new DOMParser().parseFromString(readFileSync(file, 'utf8'), 'text
 const hand = fc.features.filter((f) => f.geometry && /Polygon/.test(f.geometry.type)).map((f) => toArea(clean(toJsts(f.geometry as Area))));
 const osm: OsmData = JSON.parse(readFileSync(file.replace(/\.kml$/, '.osm.json'), 'utf8'));
 const index = new BuildingIndex(osm.buildings);
-const boundary = toArea(clean(union(hand.map((a) => toJsts(a)))));
+// Hand-drawn territories rarely meet exactly, so their union has gaps along the owner's own borders,
+// which pre-split the area for the splitter. CLOSE=<metres> closes gaps that narrow, like a real boundary.
+const joined = union(hand.map((a) => toJsts(a)));
+const close = +(process.env.CLOSE ?? 0) / 111320;
+const boundary = toArea(clean(close ? joined.buffer(close, 2).buffer(-close, 2) : joined));
 console.time('split');
-const auto = autoSplit(boundary, osm, { min: +min, max: +max, levels: [true, true, true, true] }).map((r) => r.geometry);
+const res = autoSplit(boundary, osm, { min: +min, max: +max, levels: [true, true, true, true] });
+const straight = res.filter((r) => r.straightCut).length;
+const auto = res.map((r) => r.geometry);
 console.timeEnd('split');
 const iou = hand.map((h) => {
   const g = toJsts(h);
@@ -33,4 +39,4 @@ const iou = hand.map((h) => {
   }
   return best;
 });
-console.log(JSON.stringify({ hand: { n: hand.length, ...styleOf(hand, osm, index) }, auto: { n: auto.length, ...styleOf(auto, osm, index) }, iou: spread(iou), iouOver60: iou.filter((x) => x > 0.6).length }, null, 1));
+console.log(JSON.stringify({ hand: { n: hand.length, ...styleOf(hand, osm, index) }, auto: { n: auto.length, ...styleOf(auto, osm, index) }, iou: spread(iou), iouOver60: iou.filter((x) => x > 0.6).length, straight }, null, 1));
