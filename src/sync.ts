@@ -4,6 +4,7 @@
 // territories; they are sent only to the manager's own origin, and only to that window.
 import type { Area, Settings, Territory } from './types';
 import { qrLink, renderCard } from './card/render';
+import { isNamingToken } from './namesFetch';
 
 export const SYNC_READY = 'tm-manager-ready';
 export const SYNC = 'tm-sync';
@@ -63,6 +64,19 @@ const outline = (t: Territory, s: Settings): SyncTerritory => ({
 
 /** Numbers, names, map links, outlines and landmarks (no card images): for the congregation to name the territories. */
 export const outlines = (ts: Territory[], s: Settings): SyncTerritory[] => ts.map((t) => outline(t, s));
+
+export const NAMING_TOKEN = 'tm-naming-token';
+/** After a send, the manager window passes back the naming link's token, so the names can be fetched here later. */
+export function listenForNamingToken(win: Window, onToken: (token: string) => void) {
+  const origin = managerOrigin();
+  const listener = (e: MessageEvent) => {
+    const d = e.data as { type?: unknown; token?: unknown } | null;
+    if (e.source !== win || e.origin !== origin || d?.type !== NAMING_TOKEN || !isNamingToken(d.token)) return;
+    onToken(d.token);
+  };
+  addEventListener('message', listener);
+  setTimeout(() => removeEventListener('message', listener), WAIT_MS * 3);
+}
 
 /** Waits for the manager window to say it is ready, then sends the territories to it. */
 export function sendWhenReady(win: Window, congregation: string, territories: SyncTerritory[], request?: string): Promise<void> {

@@ -37,9 +37,14 @@ export interface NamedTerritory {
 export function parseNames(e: Pick<MessageEvent, 'origin' | 'data'>): NamedTerritory[] | null {
   if (!trusted(e.origin)) return null;
   const d = e.data as { type?: unknown; names?: unknown } | null;
-  if (!d || d.type !== NAMES || !Array.isArray(d.names) || d.names.length > 1000) return null;
+  if (!d || d.type !== NAMES) return null;
+  return normalizeNames(d.names);
+}
+/** Checked names: a number, a locality and named landmarks with finite coordinates; null when not a list. */
+export function normalizeNames(list: unknown): NamedTerritory[] | null {
+  if (!Array.isArray(list) || list.length > 1000) return null;
   const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-  return d.names.flatMap((n: { number?: unknown; locality?: unknown; points?: unknown }) => {
+  return list.flatMap((n: { number?: unknown; locality?: unknown; points?: unknown }) => {
     const number = text(n?.number, 20);
     if (!number) return [];
     const points = (Array.isArray(n.points) ? n.points : [])
