@@ -76,7 +76,7 @@ export default function CardsStep({ project, update }: PageProps) {
       async (report, signal) => {
         const items = await collect(ts, s, (text, n) => report(text, n), signal);
         report('Waiting for the territory manager (sign in there if it asks)…', 1);
-        await sendWhenReady(win, s.congregation, items);
+        await sendWhenReady(win, s.congregation, items, s.requestId);
         return true;
       },
       { cancellable: true },

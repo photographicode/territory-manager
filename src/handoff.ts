@@ -12,17 +12,20 @@ const trusted = (origin: string) => origin === globalThis.location?.origin || TR
 export interface Incoming {
   file: File;
   congregation: string;
+  /** The territory request the file came from, so later sends pick that request by themselves. */
+  request?: string;
 }
 
 /** Parses a message into an import, or null when it is not one we accept. */
 export function parseImport(e: Pick<MessageEvent, 'origin' | 'data'>): Incoming | null {
   if (!trusted(e.origin)) return null;
-  const d = e.data as { type?: unknown; name?: unknown; congregation?: unknown; bytes?: unknown } | null;
+  const d = e.data as { type?: unknown; name?: unknown; congregation?: unknown; bytes?: unknown; request?: unknown } | null;
   if (!d || d.type !== IMPORT || typeof d.name !== 'string' || !(d.bytes instanceof ArrayBuffer)) return null;
   const name = d.name.replace(/^.*[\\/]/, '').slice(0, 200);
   if (!/\.(kml|kmz)$/i.test(name) || !d.bytes.byteLength || d.bytes.byteLength > MAX_BYTES) return null;
   const congregation = typeof d.congregation === 'string' ? d.congregation.trim().slice(0, 150) : '';
-  return { file: new File([d.bytes], name), congregation };
+  const request = typeof d.request === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(d.request) ? d.request : undefined;
+  return { file: new File([d.bytes], name), congregation, request };
 }
 
 export interface NamedTerritory {

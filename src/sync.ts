@@ -65,13 +65,13 @@ const outline = (t: Territory, s: Settings): SyncTerritory => ({
 export const outlines = (ts: Territory[], s: Settings): SyncTerritory[] => ts.map((t) => outline(t, s));
 
 /** Waits for the manager window to say it is ready, then sends the territories to it. */
-export function sendWhenReady(win: Window, congregation: string, territories: SyncTerritory[]): Promise<void> {
+export function sendWhenReady(win: Window, congregation: string, territories: SyncTerritory[], request?: string): Promise<void> {
   const origin = managerOrigin();
   return new Promise((resolve, reject) => {
     const listener = (e: MessageEvent) => {
       if (e.source !== win || e.origin !== origin || (e.data as { type?: unknown } | null)?.type !== SYNC_READY) return;
       stop();
-      win.postMessage({ type: SYNC, congregation, territories }, origin);
+      win.postMessage({ type: SYNC, congregation, territories, request }, origin);
       win.focus();
       resolve();
     };

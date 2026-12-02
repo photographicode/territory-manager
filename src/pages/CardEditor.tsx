@@ -23,7 +23,7 @@ export default function CardEditor({ project, update }: PageProps) {
     if (!win) return setNaming('The territory manager window was blocked. Allow pop-ups for this site and try again.');
     setNaming('Waiting for the territory manager (sign in there if it asks)…');
     try {
-      await sendWhenReady(win, project.settings.congregation, outlines(ts, project.settings));
+      await sendWhenReady(win, project.settings.congregation, outlines(ts, project.settings), project.settings.requestId);
       setNaming('Sent. In the territory manager window, choose the request and press "Send naming link by email".');
     } catch (e) {
       setNaming(e instanceof Error ? e.message : String(e));
