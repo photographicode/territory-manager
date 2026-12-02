@@ -61,7 +61,9 @@ async function rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
     body: JSON.stringify({ p_secret: secret, ...args }),
   });
   if (!res.ok) throw new Error(`${name} failed: HTTP ${res.status}`);
-  return res.json() as Promise<T>;
+  // A function that returns nothing answers with an empty body.
+  const text = await res.text();
+  return (text ? JSON.parse(text) : null) as T;
 }
 
 const [arg, path] = process.argv.slice(2);
