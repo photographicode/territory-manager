@@ -47,8 +47,24 @@ export function parseNames(e: Pick<MessageEvent, 'origin' | 'data'>): NamedTerri
   });
 }
 
+export const LINKS = 'tm-links';
+const MY_MAPS = /^https:\/\/www\.google\.com\/maps\/d\/viewer\?mid=[\w-]{10,100}$/;
+/** Parses Google My Maps links by territory number (made on the owner's computer, sent from the dashboard), or null. */
+export function parseLinks(e: Pick<MessageEvent, 'origin' | 'data'>): { number: string; mapUrl: string }[] | null {
+  if (!trusted(e.origin)) return null;
+  const d = e.data as { type?: unknown; links?: unknown } | null;
+  if (!d || d.type !== LINKS || !Array.isArray(d.links) || d.links.length > 1000) return null;
+  return d.links.flatMap((l: { number?: unknown; mapUrl?: unknown }) =>
+    typeof l?.number === 'string' && l.number.trim() && typeof l.mapUrl === 'string' && MY_MAPS.test(l.mapUrl) ? [{ number: l.number.trim().slice(0, 20), mapUrl: l.mapUrl }] : [],
+  );
+}
+
 /** Tells the opener this page is ready and calls `onFile` for each accepted file. Returns a cleanup function. */
-export function listenForHandoff(onFile: (i: Incoming) => void, onNames?: (n: NamedTerritory[]) => void): () => void {
+export function listenForHandoff(
+  onFile: (i: Incoming) => void,
+  onNames?: (n: NamedTerritory[]) => void,
+  onLinks?: (l: { number: string; mapUrl: string }[]) => void,
+): () => void {
   const opener = window.opener as Window | null;
   if (!opener) return () => undefined;
   const listener = (e: MessageEvent) => {
@@ -57,6 +73,8 @@ export function listenForHandoff(onFile: (i: Incoming) => void, onNames?: (n: Na
     if (got) onFile(got);
     const names = parseNames(e);
     if (names && onNames) onNames(names);
+    const links = parseLinks(e);
+    if (links && onLinks) onLinks(links);
   };
   addEventListener('message', listener);
   // The ready message carries nothing, so any opener origin may receive it; the reply is checked above.
