@@ -6,7 +6,9 @@ import { CARD_MAP, landmarkBox, mapMargin, renderCard } from '../card/render';
 import { createMap, toLatLngs } from '../map';
 import { MAX_LANDMARKS, type Landmark } from '../types';
 import { byNumber } from './TerritoriesPage';
-import { openManager, outlines, sendWhenReady } from '../sync';
+import { listenForNamingToken, openManager, outlines, sendWhenReady } from '../sync';
+import { fetchNames, type FetchedNames } from '../namesFetch';
+import { applyIncomingNames } from '../incomingNames';
 
 const ll = ([lon, lat]: [number, number]): L.LatLngTuple => [lat, lon];
 const lonLat = (p: L.LatLng): [number, number] => [p.lng, p.lat];
@@ -22,12 +24,38 @@ export default function CardEditor({ project, update }: PageProps) {
     const win = openManager();
     if (!win) return setNaming('The territory manager window was blocked. Allow pop-ups for this site and try again.');
     setNaming('Waiting for the territory manager (sign in there if it asks)…');
+    // The naming link's token comes back once it is made, so "Get names" can fetch the congregation's names here.
+    listenForNamingToken(win, (token) => update((p) => ({ ...p, settings: { ...p.settings, namingToken: token } })));
     try {
       await sendWhenReady(win, project.settings.congregation, outlines(ts, project.settings), project.settings.requestId);
-      setNaming('Sent. In the territory manager window, choose the request and press "Send naming link by email".');
+      setNaming('Sent. In the territory manager window, press "Send naming link by email". Their names can then be fetched here with Get names.');
     } catch (e) {
       setNaming(e instanceof Error ? e.message : String(e));
     }
+  }
+  const [got, setGot] = useState<FetchedNames | null>(null);
+  const [gotNote, setGotNote] = useState('');
+  async function getNames() {
+    setGot(null);
+    setGotNote('Fetching the names…');
+    try {
+      const r = await fetchNames(project.settings.namingToken ?? '');
+      setGot(r);
+      setGotNote(r.names.length ? `${r.submitted} of ${r.total} territories submitted; ${r.names.length - r.submitted} more in draft.` : 'No names written yet.');
+    } catch (e) {
+      setGotNote(e instanceof Error ? e.message : String(e));
+    }
+  }
+  function applyGot() {
+    if (!got) return;
+    let note = '';
+    update((p) => {
+      const r = applyIncomingNames(p, got.names);
+      note = r.note;
+      return r.project;
+    }, true);
+    setGot(null);
+    setGotNote(note);
   }
   const mapEl = useRef<HTMLDivElement>(null);
   const preview = useRef<HTMLDivElement>(null);
@@ -129,6 +157,23 @@ export default function CardEditor({ project, update }: PageProps) {
           {naming && (
             <p className="muted tiny" aria-live="polite">
               {naming}
+            </p>
+          )}
+          {project.settings.namingToken && (
+            <div className="row">
+              <button className="btn" onClick={getNames}>
+                Get names from the congregation
+              </button>
+              {got && got.names.length > 0 && (
+                <button className="btn primary" onClick={applyGot}>
+                  Apply {got.names.length}
+                </button>
+              )}
+            </div>
+          )}
+          {gotNote && (
+            <p className="muted tiny" aria-live="polite">
+              {gotNote}
             </p>
           )}
         </div>
