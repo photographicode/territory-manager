@@ -58,6 +58,14 @@ export default function App() {
           setPage('cards');
           setTimeout(() => alert(note), 0);
         },
+        // My Maps links made on the owner's computer (owner home → Send map links to the generator), by number (undoable).
+        (links) => {
+          const by = new Map(links.map((l) => [l.number, l.mapUrl]));
+          let set = 0;
+          update((p) => ({ ...p, territories: p.territories.map((t) => (by.has(t.number) && t.mapUrl !== by.get(t.number) ? (set++, { ...t, mapUrl: by.get(t.number) }) : t)) }), true);
+          setPage('links');
+          setTimeout(() => alert(`${set} map link${set === 1 ? '' : 's'} added or changed; ${links.length - set} already matched.`), 0);
+        },
       ) : undefined,
     [update, loaded],
   );
