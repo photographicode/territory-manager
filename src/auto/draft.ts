@@ -3,6 +3,7 @@
 // and gives a normal generator project, so the owner opens it and carries on by hand.
 import { autoSplit, BuildingIndex, clean, sweepOrder, suggestLocality, toJsts, union, toArea } from '../geo/core';
 import { styleOf, type Style } from '../geo/style';
+import type { ImportedShape } from '../geo/kml';
 import { defaultSettings, newProject, uid, type Area, type OsmData, type Project, type Territory } from '../types';
 
 /**
@@ -22,6 +23,28 @@ export const LEARNED = {
   freeDrawn: 0.11,
 };
 
+/** What the request form asked for, read from the bracket labels at the start of the request details. */
+export interface Wish {
+  /** "[Territories: 60+]": make this many territories. */
+  count?: number;
+  /** "[Now: Done up to step 2 …]" or later: the file holds the congregation's own territories. */
+  drawn?: boolean;
+}
+export function wishOf(details = ''): Wish {
+  const m = /\[Territories: (\d+)\+?\]/.exec(details);
+  const count = m ? Math.min(+m[1], 400) : 0;
+  return { ...(count >= 2 ? { count } : {}), ...(/\[Now: Done up to step [2-9]/.test(details) ? { drawn: true } : {}) };
+}
+
+/** A file of five or more shapes is a set of territories already drawn, not a boundary in parts. */
+export const looksDrawn = (shapes: unknown[]) => shapes.length >= 5;
+
+/** House counts for a wanted number of territories: around the average, give or take a quarter. */
+export function sizesFor(houses: number, count: number, base = LEARNED): typeof LEARNED {
+  const avg = Math.max(1, houses / count);
+  return { ...base, min: Math.round(avg * 0.75), max: Math.round(avg * 1.25), tooFew: Math.round(avg * 0.4), mergeUpTo: Math.round(avg * 1.6) };
+}
+
 export interface MergeIdea {
   numbers: [string, string];
   houses: number;
@@ -39,6 +62,10 @@ export interface DraftSummary {
   style: Style;
   /** Plain-language notes where the draft looks unlike the hand-drawn maps. */
   warnings: string[];
+  /** The number of territories the request asked for. */
+  asked?: number;
+  /** The congregation's own territories were kept as they are. */
+  kept?: boolean;
 }
 
 /** Length (degrees) of border two areas share. */
@@ -81,18 +108,41 @@ export function mergeIdeas(ts: Pick<Territory, 'number' | 'buildings' | 'geometr
   return out;
 }
 
-export function draftProject(boundary: Area, osm: OsmData, congregation = '', opt = LEARNED): { project: Project; summary: DraftSummary } {
+/** "Territory 12 - Market Road" → number 12, locality Market Road; anything else keeps its place in the sweep. */
+export function nameParts(name: string, fallback: number): { number: string; locality: string } {
+  const m = /^\s*(?:territory|terr?\.?|t)?\s*#?\s*(\d+[a-z]?)\s*(?:[-–:.,]\s*(.*))?$/i.exec(name);
+  return m ? { number: m[1], locality: (m[2] ?? '').trim() } : { number: String(fallback), locality: name.trim() };
+}
+
+export function draftProject(
+  boundary: Area,
+  osm: OsmData,
+  congregation = '',
+  wish: Wish & { shapes?: ImportedShape[] } = {},
+): { project: Project; summary: DraftSummary } {
   const index = new BuildingIndex(osm.buildings);
-  const pieces = autoSplit(boundary, osm, { min: opt.min, max: opt.max, levels: [true, true, true, true] });
-  const territories: Territory[] = sweepOrder(pieces).map((r, i) => ({
-    id: uid(),
-    number: String(i + 1),
-    locality: suggestLocality(r.geometry, osm.places, 'en'),
-    geometry: r.geometry,
-    buildings: r.buildings,
-    ...(r.straightCut ? { needsCheck: true } : {}),
-  }));
-  const merges = mergeIdeas(territories, opt);
+  const kept = !!wish.shapes && (wish.drawn || looksDrawn(wish.shapes));
+  const opt = wish.count && !kept ? sizesFor(index.count(clean(toJsts(boundary))), wish.count) : LEARNED;
+  let territories: Territory[];
+  if (kept) {
+    // Their own territories: keep every shape, count its houses and fill in only a missing locality name.
+    territories = sweepOrder(wish.shapes!).map((s, i) => {
+      const n = nameParts(s.name, i + 1);
+      return { id: uid(), number: n.number, locality: n.locality || suggestLocality(s.geometry, osm.places, 'en'), geometry: s.geometry, buildings: index.count(clean(toJsts(s.geometry))) };
+    });
+  } else {
+    const pieces = autoSplit(boundary, osm, { min: opt.min, max: opt.max, levels: [true, true, true, true], ...(wish.count ? { count: wish.count } : {}) });
+    territories = sweepOrder(pieces).map((r, i) => ({
+      id: uid(),
+      number: String(i + 1),
+      locality: suggestLocality(r.geometry, osm.places, 'en'),
+      geometry: r.geometry,
+      buildings: r.buildings,
+      ...(r.straightCut ? { needsCheck: true } : {}),
+    }));
+  }
+  // A wanted number is kept: no merge ideas then, and none for territories the congregation drew.
+  const merges = kept || wish.count ? [] : mergeIdeas(territories, opt);
   for (const m of merges)
     for (const [a, b] of [m.numbers, [m.numbers[1], m.numbers[0]]]) {
       const t = territories.find((x) => x.number === a)!;
@@ -103,9 +153,14 @@ export function draftProject(boundary: Area, osm: OsmData, congregation = '', op
   for (const t of territories) if (t.locality) byName.set(t.locality, [...(byName.get(t.locality) ?? []), t.number]);
   const style = styleOf(territories.map((t) => t.geometry), osm, index);
   const warnings: string[] = [];
-  if (style.compact.median < opt.compact * 0.8)
+  if (wish.count && !kept && territories.length !== wish.count)
+    warnings.push(`You asked for ${wish.count} territories; the roads allowed ${territories.length}.`);
+  if (wish.count && !kept && opt.min < LEARNED.tooFew) warnings.push(`${wish.count} territories leaves only about ${Math.round((opt.min + opt.max) / 2)} houses in each.`);
+  if (kept) {
+    /* their own shapes: no style notes */
+  } else if (style.compact.median < opt.compact * 0.8)
     warnings.push(`Shapes are less compact than your hand-drawn maps (${style.compact.median.toFixed(2)} vs ${opt.compact}).`);
-  if (style.border.none > opt.freeDrawn * 1.5)
+  if (!kept && style.border.none > opt.freeDrawn * 1.5)
     warnings.push(`${Math.round(style.border.none * 100)}% of borders follow no road (yours: about ${Math.round(opt.freeDrawn * 100)}%).`);
   const unnamed = territories.filter((t) => !t.locality).length;
   if (unnamed) warnings.push(`${unnamed} territories have no locality name on OpenStreetMap.`);
@@ -127,14 +182,17 @@ export function draftProject(boundary: Area, osm: OsmData, congregation = '', op
       check: territories.filter((t) => t.needsCheck).map((t) => t.number),
       style,
       warnings,
+      ...(wish.count && !kept ? { asked: wish.count } : {}),
+      ...(kept ? { kept } : {}),
     },
   };
 }
 
 /** The owner's email: names to check, merges to consider, and what looks unusual. */
 export function summaryText(congregation: string, s: DraftSummary): string {
+  const how = s.kept ? ' (their own territories, kept as drawn)' : s.asked ? ` (asked for ${s.asked})` : '';
   const lines = [
-    `Automatic draft for ${congregation}: ${s.territories} territories, about ${s.houses.toLocaleString('en-IN')} houses.`,
+    `Automatic draft for ${congregation}: ${s.territories} territories${how}, about ${s.houses.toLocaleString('en-IN')} houses.`,
     '',
     'LOCALITY NAMES (from OpenStreetMap; please check):',
     ...s.names.map((n) => `  ${n.number}. ${n.locality || '(no name found)'}${n.localityMl && n.localityMl !== n.locality ? ` / ${n.localityMl}` : ''} (${n.houses} houses)`),

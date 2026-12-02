@@ -1,11 +1,14 @@
 # Automatic first draft of a territory request. Supabase starts this (repository_dispatch "territory-request")
-# as soon as the request form stores a boundary file; it can also be started by hand with a request id.
+# as soon as the request form stores a boundary file, when it has the GitHub token; every 15 minutes it also drafts any
+# request still queued, so no token is needed. It can also be started by hand with a request id.
 # The repository is public: the script logs counts only.
 name: Automatic territory draft
 
 on:
   repository_dispatch:
     types: [territory-request]
+  schedule:
+    - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
       request_id:
@@ -16,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: auto-draft-${{ github.event.client_payload.request_id || inputs.request_id }}
+  group: auto-draft-${{ github.event.client_payload.request_id || inputs.request_id || 'queue' }}
 
 jobs:
   draft:
@@ -29,7 +32,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx tsx scripts/auto-draft.ts "$REQUEST_ID"
+      - run: npx tsx scripts/auto-draft.ts "${REQUEST_ID:---queue}"
         env:
           REQUEST_ID: ${{ github.event.client_payload.request_id || inputs.request_id }}
           SUPABASE_URL: https://ejosykrxjvwrhxfnputo.supabase.co

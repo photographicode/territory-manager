@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergeIdeas, summaryText, type DraftSummary } from '../src/auto/draft';
+import { mergeIdeas, nameParts, sizesFor, summaryText, wishOf, type DraftSummary } from '../src/auto/draft';
 import type { Area } from '../src/types';
 
 const sq = (x: number): Area => ({ type: 'Polygon', coordinates: [[[x, 0], [x + 0.01, 0], [x + 0.01, 0.01], [x, 0.01], [x, 0]]] });
@@ -44,4 +44,21 @@ it('summaryText lists names, shared names and merges', () => {
   expect(t).toContain('1. Aroor / അരൂർ (100 houses)');
   expect(t).toContain('2. (no name found)');
   expect(t).toContain('1 + 2: both are small');
+});
+
+describe('request wishes', () => {
+  it('reads the territory count and whether they are drawn', () => {
+    expect(wishOf('[Needs: Territory Cards] [Territories: 60+] [Now: Just the KML file from Hub] hi')).toEqual({ count: 60 });
+    expect(wishOf('[Now: Done up to step 2: Splitting them]')).toEqual({ drawn: true });
+    expect(wishOf('about 40 territories')).toEqual({});
+    expect(wishOf('[Territories: 9999+]').count).toBe(400);
+  });
+  it('sizes territories around the average for the count', () => {
+    expect(sizesFor(6000, 30)).toMatchObject({ min: 150, max: 250, tooFew: 80, mergeUpTo: 320 });
+  });
+  it('splits a placemark name into number and locality', () => {
+    expect(nameParts('Territory 12 - Market Road', 1)).toEqual({ number: '12', locality: 'Market Road' });
+    expect(nameParts('House to House 3', 7)).toEqual({ number: '7', locality: 'House to House 3' });
+    expect(nameParts('5', 1)).toEqual({ number: '5', locality: '' });
+  });
 });
