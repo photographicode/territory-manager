@@ -194,6 +194,8 @@ export interface Layout {
  * Page size and map position. The page turns to fit the shape of the congregation; `dpi` below 300 is used
  * for the on-screen preview and gives the same layout, only with fewer pixels.
  */
+const outerRings = (a: Area) => (a.type === 'Polygon' ? [a.coordinates[0]] : a.coordinates.map((p) => p[0]));
+
 export function layout(ts: Territory[], boundary: Area | undefined, opt: PosterOptions, dpi = DPI): Layout {
   const all = ts.flatMap((t) => rings(t.geometry).flat().map(merc));
   const xs = all.map((p) => p[0]);
@@ -243,10 +245,13 @@ export function layout(ts: Territory[], boundary: Area | undefined, opt: PosterO
         const members = ts.filter((_, i) => of[i] === gi);
         if (!members.length) return [];
         const joined = mergeAreas(members.map((t) => t.geometry));
-        return [{ name: g.name.trim() || `Group ${gi + 1}`, color: g.color, path: rings(joined).map((r) => r.map(px)), numbers: compactNumbers(members.map((t) => t.number)) }];
+        // Outer edges only (see outline below); a group's real hole is another group, which draws that edge itself.
+        return [{ name: g.name.trim() || `Group ${gi + 1}`, color: g.color, path: outerRings(joined).map((r) => r.map(px)), numbers: compactNumbers(members.map((t) => t.number)) }];
       })
     : [];
-  const outline = boundary ? rings(boundary).map((r) => r.map(px)) : [];
+  // Outer edge only: a boundary merged from the territories keeps hairline holes where edges almost meet, and a thick
+  // stroke round each hole draws doubled lines and blobs between territories.
+  const outline = boundary ? outerRings(boundary).map((r) => r.map(px)) : [];
   // QR, scale bar and north arrow each take the free corner that covers the least of the territories.
   const inside = (x: number, y: number) =>
     shapes.some((sh) =>
