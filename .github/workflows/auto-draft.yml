@@ -12,8 +12,8 @@ on:
   workflow_dispatch:
     inputs:
       request_id:
-        description: Territory request id
-        required: true
+        description: Territory request id (leave empty to draft every queued request)
+        required: false
 
 permissions:
   contents: read
@@ -25,16 +25,29 @@ jobs:
   draft:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      REQUEST_ID: ${{ github.event.client_payload.request_id || inputs.request_id }}
+      SUPABASE_URL: https://ejosykrxjvwrhxfnputo.supabase.co
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      TM_AUTO_SECRET: ${{ secrets.TM_AUTO_SECRET }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # Without a request id, look at the queue first: most runs find nothing and stop here in a second.
+      - id: queue
+        run: |
+          work=yes
+          if [ -z "$REQUEST_ID" ]; then
+            q=$(curl -sf -X POST "$SUPABASE_URL/rest/v1/rpc/tm_auto_queue" -H "apikey: $SUPABASE_ANON_KEY" -H 'Content-Type: application/json'               -d "{\"p_secret\":\"$TM_AUTO_SECRET\"}" || echo '[]')
+            [ "$q" = "[]" ] && work=no
+          fi
+          echo "work=$work" >> "$GITHUB_OUTPUT"
+      - if: steps.queue.outputs.work == 'yes'
+        uses: actions/checkout@v4
+      - if: steps.queue.outputs.work == 'yes'
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npx tsx scripts/auto-draft.ts "${REQUEST_ID:---queue}"
-        env:
-          REQUEST_ID: ${{ github.event.client_payload.request_id || inputs.request_id }}
-          SUPABASE_URL: https://ejosykrxjvwrhxfnputo.supabase.co
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          TM_AUTO_SECRET: ${{ secrets.TM_AUTO_SECRET }}
+      - if: steps.queue.outputs.work == 'yes'
+        run: npm ci
+      - if: steps.queue.outputs.work == 'yes'
+        run: npx tsx scripts/auto-draft.ts "${REQUEST_ID:---queue}"
