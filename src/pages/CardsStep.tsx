@@ -6,7 +6,8 @@ import { download, fileName } from '../geo/kml';
 import { FOOTER_FONTS, type FooterFont, type Settings, type Territory } from '../types';
 import { useTask, type Report } from '../task';
 import KmlExport from './KmlExport';
-import { collect, openManager, sendWhenReady } from '../sync';
+import { collect, listenForPushKey, openManager, sendWhenReady } from '../sync';
+import { markAllPushed } from '../autoPush';
 
 const byNumber = (a: { number: string }, b: { number: string }) => a.number.localeCompare(b.number, undefined, { numeric: true });
 
@@ -71,6 +72,14 @@ export default function CardsStep({ project, update }: PageProps) {
     const win = openManager();
     if (!win) return void setSent('The territory manager window was blocked. Allow pop-ups for this site and try again.');
     setSent('');
+    // After the save, the workspace's push key comes back: changed cards then go there by themselves (auto-push).
+    listenForPushKey(win, (key) =>
+      update((p) => {
+        const next = { ...p, settings: { ...p.settings, pushKey: key } };
+        void markAllPushed(next, key);
+        return next;
+      }),
+    );
     const done = await task.run(
       `Sending ${ts.length} territories to the territory manager`,
       async (report, signal) => {
@@ -81,7 +90,7 @@ export default function CardsStep({ project, update }: PageProps) {
       },
       { cancellable: true },
     );
-    if (done) setSent('Sent. In the territory manager window, choose the workspace and press Save.');
+    if (done) setSent('Sent. In the territory manager window, choose the workspace and press Save. After that, changed cards go to that workspace by themselves.');
   }
 
   async function separatePdfs() {

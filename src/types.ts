@@ -71,6 +71,8 @@ export interface Settings {
   requestId?: string;
   /** Token of the naming link made for this project; the names are fetched with it (Cards → Get names). */
   namingToken?: string;
+  /** Push key of the workspace this project was last saved into; changed cards are pushed there by themselves. */
+  pushKey?: string;
   /** Split into a set number of territories, or by houses per territory. */
   sizeMode: 'count' | 'houses';
   /** Wanted number of territories; 0 until chosen. */

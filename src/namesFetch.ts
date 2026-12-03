@@ -3,9 +3,9 @@
 // window after "Send for naming" or "Save and send for review", so nothing has to be pushed from Requests.
 import { normalizeNames, type NamedTerritory } from './handoff';
 
-const SUPABASE = 'https://ejosykrxjvwrhxfnputo.supabase.co';
+export const SUPABASE = 'https://ejosykrxjvwrhxfnputo.supabase.co';
 // Public (publishable) key of the territory site; every call is a checked database function.
-const KEY = 'sb_publishable_-WylxZpXTD06syk3LPGpWg_SfSf5K7C';
+export const KEY = 'sb_publishable_-WylxZpXTD06syk3LPGpWg_SfSf5K7C';
 export const isNamingToken = (t: unknown): t is string => typeof t === 'string' && /^[0-9a-f]{64}$/.test(t);
 
 export interface FetchedNames {
