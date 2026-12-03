@@ -8,7 +8,7 @@ on:
   repository_dispatch:
     types: [territory-request]
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '7,22,37,52 * * * *' # off the busy :00 slot; a push re-registers the schedule
   workflow_dispatch:
     inputs:
       request_id:
