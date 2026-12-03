@@ -1,7 +1,8 @@
 // Auto-push: once the project has been saved into a workspace (Print → Send all → Save), the territory manager hands
 // back that workspace's push key. From then on, while the generator is open, every card whose content changed is
 // redrawn and saved into that workspace a few minutes after the last edit; nothing has to be sent by hand.
-// The key can only add or update territory cards there (name, map link, card image, outline), never notes or history.
+// The key can only add or update territory cards there (name, map link, card image, outline, landmarks), never notes or
+// history. The landmarks let the owner's map runner rebuild the card's Google My Maps map with the same link.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { get, set } from 'idb-keyval';
 import type { Project, Settings, Territory } from './types';
@@ -10,13 +11,15 @@ import { cardImages, outline } from './sync';
 import { KEY, SUPABASE } from './namesFetch';
 
 const PUSHED = 'territory-manager:pushed';
+// Raise to push every card once more (v2: the landmarks are pushed too, for the My Maps maps).
+const PUSH_VERSION = 2;
 export const PUSH_DELAY_MS = 5 * 60_000;
 type Pushed = { key: string; fps: Record<string, string> };
 
 /** What a card shows: when this changes, the card must be redrawn and pushed. Tokens and keys do not change a card. */
 export function fingerprint(t: Territory, s: Settings): string {
   const { pushKey: _p, namingToken: _n, requestId: _r, ...card } = s;
-  const text = JSON.stringify([t.number, t.locality, t.geometry, t.landmarks ?? [], t.mapUrl ?? '', card]);
+  const text = JSON.stringify([PUSH_VERSION, t.number, t.locality, t.geometry, t.landmarks ?? [], t.mapUrl ?? '', card]);
   let h = 0x811c9dc5; // FNV-1a: a short, stable fingerprint, not a security hash
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
   return (h >>> 0).toString(36) + text.length.toString(36);
@@ -69,6 +72,7 @@ export default function AutoPush({ project }: { project: Project }) {
         const o = outline(t, p.settings);
         const geometry = typeof t.geometry === 'string' ? (JSON.parse(t.geometry) as unknown) : t.geometry;
         await rpc('tm_push_territory', { p_key: p.settings.pushKey, p_number: o.number, p_name: o.name, p_map_url: o.mapUrl, ...prefixed(cardImages(await renderCard(t, p.settings))), p_boundary: geometry });
+        await rpc('tm_push_points', { p_key: p.settings.pushKey, p_number: o.number, p_points: o.landmarks ?? [] });
         fps[t.number] = fingerprint(t, p.settings);
         await set(PUSHED, { key: p.settings.pushKey, fps });
       }
