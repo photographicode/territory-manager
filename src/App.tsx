@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { listenForHandoff, type Incoming } from './handoff';
 import { applyIncomingNames } from './incomingNames';
+import AutoPush from './autoPush';
 import { useProject, type ProjectApi } from './store';
 import type { Stage } from './types';
 import { Icon, type IconName } from './icons';
@@ -108,6 +109,7 @@ export default function App() {
             </button>
           ))}
         </nav>
+        <AutoPush project={p} />
       </aside>
       <main className="body">
         {current === 'dashboard' && <Dashboard {...props} />}

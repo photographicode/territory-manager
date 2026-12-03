@@ -41,6 +41,9 @@ function shrink(card: HTMLCanvasElement, max: number, quality: number) {
   return webp.startsWith('data:image/webp') ? webp : c.toDataURL('image/jpeg', quality);
 }
 
+/** A card image and its thumbnail, as sent to the manager. */
+export const cardImages = (card: HTMLCanvasElement) => ({ image: shrink(card, IMAGE_MAX, IMAGE_Q), thumb: shrink(card, THUMB_MAX, THUMB_Q) });
+
 /** Draws every card and gathers what the manager needs. */
 export async function collect(ts: Territory[], s: Settings, report: (text: string, done: number) => void, signal: AbortSignal): Promise<SyncTerritory[]> {
   const out: SyncTerritory[] = [];
@@ -49,12 +52,12 @@ export async function collect(ts: Territory[], s: Settings, report: (text: strin
     report(`Drawing card ${i + 1} of ${ts.length}: territory ${t.number}`, i / ts.length);
     const card = await renderCard(t, s);
     // With the landmarks, so the admin can check them in the card review.
-    out.push({ ...outline(t, s), image: shrink(card, IMAGE_MAX, IMAGE_Q), thumb: shrink(card, THUMB_MAX, THUMB_Q) });
+    out.push({ ...outline(t, s), ...cardImages(card) });
   }
   return out;
 }
 
-const outline = (t: Territory, s: Settings): SyncTerritory => ({
+export const outline = (t: Territory, s: Settings): SyncTerritory => ({
   number: t.number,
   name: t.locality || `Territory ${t.number}`,
   mapUrl: qrLink(t, s),
@@ -66,12 +69,17 @@ const outline = (t: Territory, s: Settings): SyncTerritory => ({
 export const outlines = (ts: Territory[], s: Settings): SyncTerritory[] => ts.map((t) => outline(t, s));
 
 export const NAMING_TOKEN = 'tm-naming-token';
+export const PUSH_KEY = 'tm-push-key';
 /** After a send, the manager window passes back the naming link's token, so the names can be fetched here later. */
-export function listenForNamingToken(win: Window, onToken: (token: string) => void) {
+export const listenForNamingToken = (win: Window, onToken: (token: string) => void) => listenForToken(win, NAMING_TOKEN, onToken);
+/** After a save into a workspace, the manager window passes back that workspace's push key (auto-push of changed cards). */
+export const listenForPushKey = (win: Window, onKey: (key: string) => void) => listenForToken(win, PUSH_KEY, onKey);
+function listenForToken(win: Window, type: string, onToken: (token: string) => void) {
   const origin = managerOrigin();
   const listener = (e: MessageEvent) => {
     const d = e.data as { type?: unknown; token?: unknown } | null;
-    if (e.source !== win || e.origin !== origin || d?.type !== NAMING_TOKEN || !isNamingToken(d.token)) return;
+    // Both are 64 lowercase hex characters.
+    if (e.source !== win || e.origin !== origin || d?.type !== type || !isNamingToken(d.token)) return;
     onToken(d.token);
   };
   addEventListener('message', listener);
