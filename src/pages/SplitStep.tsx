@@ -5,7 +5,7 @@ import { areaKm2, BuildingIndex, countBuildings, formatArea, sweepOrder } from '
 import { runSplit, splitKey } from '../geo/runSplit';
 import { clearCheckpoint, loadCheckpoint, loadOsm, saveCheckpoint, saveOsm } from '../store';
 import { bboxOf } from '../map';
-import { MAX_TERRITORIES, uid, type OsmData, type Settings } from '../types';
+import { MAX_TERRITORIES, MIN_TERRITORIES, uid, type OsmData, type Settings } from '../types';
 import { useTask } from '../task';
 import KmlExport from './KmlExport';
 
@@ -50,7 +50,7 @@ export default function SplitStep({ project, update, go }: PageProps) {
     const t = setTimeout(() => setTotal(countBuildings(new BuildingIndex(osm.buildings), boundaryGeo)), 50);
     return () => clearTimeout(t);
   }, [osm, boundaryGeo]);
-  const suggested = total ? Math.min(MAX_TERRITORIES, Math.max(1, Math.round(total / 200))) : 0;
+  const suggested = total ? Math.min(MAX_TERRITORIES, Math.max(MIN_TERRITORIES, Math.round(total / 200))) : 0;
 
   // Every split needs map data, so fetch it as soon as there is a boundary it does not cover yet.
   useEffect(() => {

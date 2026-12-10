@@ -64,6 +64,8 @@ export interface Assignment {
 
 /** The most territories a split may make; more is too many to manage. */
 export const MAX_TERRITORIES = 250;
+/** Owner's default: never suggest or auto-draft fewer territories than this. */
+export const MIN_TERRITORIES = 40;
 
 export interface Settings {
   congregation: string;

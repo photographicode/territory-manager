@@ -49,8 +49,9 @@ it('summaryText lists names, shared names and merges', () => {
 describe('request wishes', () => {
   it('reads the territory count and whether they are drawn', () => {
     expect(wishOf('[Needs: Territory Cards] [Territories: 60+] [Now: Just the KML file from Hub] hi')).toEqual({ count: 60 });
-    expect(wishOf('[Now: Done up to step 2: Splitting them]')).toEqual({ drawn: true });
-    expect(wishOf('about 40 territories')).toEqual({});
+    expect(wishOf('[Now: Done up to step 2: Splitting them]')).toEqual({ count: 40, drawn: true });
+    expect(wishOf('about 40 territories')).toEqual({ count: 40 });
+    expect(wishOf('[Territories: 30+]').count).toBe(40);
     expect(wishOf('[Territories: 9999+]').count).toBe(400);
   });
   it('sizes territories around the average for the count', () => {
