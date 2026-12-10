@@ -4,7 +4,7 @@ import type { PageProps } from '../App';
 import { readKml, type ImportedShape } from '../geo/kml';
 import { mergeAreas, sweepOrder } from '../geo/core';
 import { createMap, toLatLngs } from '../map';
-import { uid } from '../types';
+import { defaultSettings, uid } from '../types';
 import { useTask } from '../task';
 import type { Incoming } from '../handoff';
 
@@ -59,9 +59,13 @@ export default function BoundaryStep({ project, update, go, incoming }: PageProp
     void onFile(incoming.file);
   }, [incoming]); // eslint-disable-line react-hooks/exhaustive-deps -- onFile is recreated each render
 
-  /** Settings with the requesting congregation's name, when the file came from a request. */
-  const named = (settings: typeof project.settings) =>
-    fromRequest ? { ...settings, congregation: fromRequest.congregation || settings.congregation, requestId: fromRequest.request ?? settings.requestId } : settings;
+  /** Settings with the requesting congregation's name, when the file came from a request. A different request starts
+   *  from default settings: the last congregation's auto-push key, naming token and card wording must not carry over. */
+  const named = (settings: typeof project.settings) => {
+    if (!fromRequest) return settings;
+    const base = fromRequest.request && fromRequest.request !== settings.requestId ? defaultSettings() : settings;
+    return { ...base, congregation: fromRequest.congregation || settings.congregation, requestId: fromRequest.request ?? settings.requestId };
+  };
 
   function useAsBoundary() {
     if (!shapes) return;

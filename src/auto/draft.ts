@@ -4,7 +4,7 @@
 import { autoSplit, BuildingIndex, clean, sweepOrder, suggestLocality, toJsts, union, toArea } from '../geo/core';
 import { styleOf, type Style } from '../geo/style';
 import type { ImportedShape } from '../geo/kml';
-import { defaultSettings, newProject, uid, type Area, type OsmData, type Project, type Territory } from '../types';
+import { defaultSettings, MIN_TERRITORIES, newProject, uid, type Area, type OsmData, type Project, type Territory } from '../types';
 
 /**
  * House counts learned from the owner's hand-drawn My Maps (Aroor 124 and Peechi 39 territories,
@@ -32,8 +32,8 @@ export interface Wish {
 }
 export function wishOf(details = ''): Wish {
   const m = /\[Territories: (\d+)\+?\]/.exec(details);
-  const count = m ? Math.min(+m[1], 400) : 0;
-  return { ...(count >= 2 ? { count } : {}), ...(/\[Now: Done up to step [2-9]/.test(details) ? { drawn: true } : {}) };
+  const count = Math.max(MIN_TERRITORIES, m ? Math.min(+m[1], 400) : 0);
+  return { count,...(/\[Now: Done up to step [2-9]/.test(details) ? { drawn: true } : {}) };
 }
 
 /** A file of five or more shapes is a set of territories already drawn, not a boundary in parts. */
