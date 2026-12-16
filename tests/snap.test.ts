@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { snapToLines, snapToNeighbours } from '../src/geo/snap';
 import type { Area } from '../src/types';
+import { toJsts } from '../src/geo/core';
 
 const sq = (x0: number, y0: number, x1: number, y1: number): Area => ({
   type: 'Polygon',
@@ -39,6 +40,16 @@ describe('snapping', () => {
     for (let i = 0; i < 4; i++) again = snapToNeighbours(again);
     expect(ring(again[0]).length).toBeLessThanOrEqual(ring(once[0]).length + 2);
     expect(ring(again[1]).length).toBeLessThanOrEqual(ring(once[1]).length + 2);
+  });
+
+  it('removes a spike and repairs a crossing border', () => {
+    const spiky: Area = { type: 'Polygon', coordinates: [[[77.43, 8.17], [77.44, 8.17], [77.44, 8.175], [77.445, 8.1750001], [77.44, 8.1750002], [77.44, 8.18], [77.43, 8.18], [77.43, 8.17]]] };
+    const [r] = snapToNeighbours([spiky]);
+    expect(Math.max(...ring(r).map((p) => p[0]))).toBeCloseTo(77.44, 6);
+    const bow: Area = { type: 'Polygon', coordinates: [[[77.43, 8.17], [77.44, 8.17], [77.44, 8.18], [77.437, 8.18], [77.4373, 8.1803], [77.4373, 8.1797], [77.43, 8.18], [77.43, 8.17]]] };
+    expect(toJsts(bow).isValid()).toBe(false);
+    const [b] = snapToLines([bow], []);
+    expect(toJsts(b).isValid()).toBe(true);
   });
 
   it('leaves far-apart territories alone', () => {
