@@ -3,6 +3,7 @@
 // and gives a normal generator project, so the owner opens it and carries on by hand.
 import { autoSplit, BuildingIndex, clean, sweepOrder, suggestLocality, toJsts, union, toArea } from '../geo/core';
 import { styleOf, type Style } from '../geo/style';
+import { borderReport } from '../geo/borders';
 import type { ImportedShape } from '../geo/kml';
 import { defaultSettings, MIN_TERRITORIES, newProject, uid, type Area, type OsmData, type Project, type Territory } from '../types';
 
@@ -147,6 +148,15 @@ export function draftProject(
       buildings: r.buildings,
       ...(r.straightCut ? { needsCheck: true } : {}),
     }));
+  }
+  // A border no one can find on the ground (no road, railway, river or lake edge along it) or a tail
+  // sticking out is marked for the owner's check before anyone sees the cards.
+  if (!kept) {
+    const { rows } = borderReport(territories.map((t) => t.geometry), boundary, osm);
+    rows.forEach((r, i) => {
+      const why = [r.off > 0.25 ? `${Math.round(r.off * 100)}% of its border follows no road, railway or water` : '', r.tail > 0.04 ? 'it has a thin tail or strip' : ''].filter(Boolean);
+      if (why.length) Object.assign(territories[i], { needsCheck: true, notes: `Check: ${why.join('; ')}.` });
+    });
   }
   // A wanted number is kept: no merge ideas then, and none for territories the congregation drew.
   const merges = kept || wish.count ? [] : mergeIdeas(territories, opt);

@@ -52,6 +52,13 @@ describe('snapping', () => {
     expect(toJsts(b).isValid()).toBe(true);
   });
 
+  it('drops sliver pieces left by a repair', () => {
+    const big = sq(77.43, 8.17, 77.44, 8.18).coordinates as number[][][];
+    const sliver = sq(77.45, 8.17, 77.4500001, 8.1700001).coordinates as number[][][];
+    const [r] = snapToLines([{ type: 'MultiPolygon', coordinates: [big, sliver] }], []);
+    expect(r.type).toBe('Polygon');
+  });
+
   it('leaves far-apart territories alone', () => {
     const a = sq(77.43, 8.17, 77.44, 8.18);
     const [ra] = snapToNeighbours([a, sq(77.46, 8.17, 77.47, 8.18)]);

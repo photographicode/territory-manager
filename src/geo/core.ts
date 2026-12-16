@@ -432,6 +432,13 @@ export interface SplitOptions {
   water?: 'exclude' | 'include';
   /** Hand narrow strips (land between a road and a lake or railway, say) to the neighbour they run along. Default on. */
   trimStrips?: boolean;
+  /**
+   * Borders only where a publisher can see them: roads, railways, rivers and lake edges (default on).
+   * Then no straight cuts, no dead ends lengthened through open ground, no grid across fields, and
+   * footpaths and service lanes are not borders. A piece no road crosses stays whole, even if that
+   * leaves fewer territories than asked for (owner's rule, 2026-12-16).
+   */
+  roadsOnly?: boolean;
   /** What is happening, and how far along the whole split is (0–1). */
   onProgress?: (msg: string, fraction: number) => void;
 }
@@ -466,11 +473,12 @@ const MAX_CUT_TRIES = 80;
  * until they reach the edge, and keeps the cut that shares the houses most evenly.
  * Falls back to a straight line through the middle house only when no road works.
  */
-function cutAlongRoads(piece: Piece, roads: G[], index: BuildingIndex, min: number, beat: Beat = noBeat): Piece[] {
+function cutAlongRoads(piece: Piece, roads: G[], index: BuildingIndex, min: number, beat: Beat = noBeat, roadsOnly = false): Piece[] {
   // Only roads that run into the piece; roads along its edge can't cut it.
   let inside = linesInto(piece.g, roads);
   if (inside.length > MAX_CUT_TRIES) inside = inside.sort((a, b) => b.getLength() - a.getLength()).slice(0, MAX_CUT_TRIES);
-  const exts = [0, 0.0006, 0.0015, 0.003]; // ~0, 65, 165 and 330 m
+  // Roads only: a road must cross the piece as it is; a lengthened end would be a border no one can see.
+  const exts = roadsOnly ? [0] : [0, 0.0006, 0.0015, 0.003]; // ~0, 65, 165 and 330 m
   let best: { faces: Piece[]; score: number } | null = null;
   for (const [ei, ext] of exts.entries()) {
     for (const [ri, r] of inside.entries()) {
@@ -489,7 +497,8 @@ function cutAlongRoads(piece: Piece, roads: G[], index: BuildingIndex, min: numb
     }
     if (best && best.score > 0.55) break;
   }
-  return best ? best.faces : halve(piece, index);
+  if (best) return best.faces;
+  return roadsOnly ? [piece] : halve(piece, index);
 }
 
 /** Cut a piece in two with a straight line through the middle house, across its longer side. */
@@ -624,6 +633,8 @@ function evenOut(
   wet: G[] = [],
   /** House counts a territory may have. With them, blocks may also move just for rounder shapes while both sides stay within them. */
   bounds?: { min: number; max: number },
+  /** Roads only: a big field stays one block instead of a grid of straight-edged cells. */
+  noGrid = false,
 ): Piece[] {
   const byArea = evenBy !== 'houses';
   const band = byArea ? undefined : bounds;
@@ -661,7 +672,7 @@ function evenOut(
   ps.forEach((p, t) => {
     beat(`Finding the street blocks in territory ${t + 1} of ${k}`, (0.25 * t) / k);
     for (const g of polygonize(p.g, linesInto(p.g, roads))) {
-      if (!byArea || g.getArea() <= areaShare / 4) {
+      if (!byArea || noGrid || g.getArea() <= areaShare / 4) {
         addBlock(g, t, !!p.straight);
         continue;
       }
@@ -762,15 +773,22 @@ function evenOut(
         }
       }
     }
-    const cut = best ?? nearest!;
+    const cut = best ?? nearest;
+    // Too few blocks to cut (roads only can leave a district with fewer blocks than territories): keep it whole.
+    if (!cut) {
+      for (const i of ids) blocks[i].owner = first;
+      return;
+    }
     divide(cut.order.slice(0, cut.at + 1), cut.left, first);
     divide(cut.order.slice(cut.at + 1), parts - cut.left, first + cut.left);
   };
-  divide(
-    blocks.map((_, i) => i),
-    k,
-    0,
-  );
+  // Main roads are outer edges, as people draw them: share the territories out between the districts
+  // that railways, rivers and main roads enclose, then divide each district on its own.
+  let first = 0;
+  for (const { ids, parts } of districts(blocks, nbs, majorNbs, secondaryNbs, k)) {
+    divide(ids, parts, first);
+    first += parts;
+  }
 
   const members = ps.map(() => new Set<number>());
   blocks.forEach((b, i) => members[b.owner].add(i));
@@ -910,6 +928,55 @@ function evenOut(
     const straight = ids.some((i) => blocks[i].straight && [...nbs[i].keys()].some((j) => blocks[j].owner !== t));
     return { g, n: index.count(g), ...(straight ? { straight: true } : {}) };
   });
+}
+
+/**
+ * Districts: groups of blocks that railways, rivers, main and secondary roads enclose, each with a
+ * whole number of the `k` territories by its share of the weight. A district too small for half a
+ * territory joins the neighbour it borders most, so no territory is left tiny.
+ */
+function districts(
+  blocks: { w: number }[],
+  nbs: Map<number, number>[],
+  majorNbs: Map<number, number>[],
+  secondaryNbs: Map<number, number>[],
+  k: number,
+): { ids: number[]; parts: number }[] {
+  const root = blocks.map((_, i) => i);
+  const find = (i: number): number => (root[i] === i ? i : (root[i] = find(root[i])));
+  const join = (a: number, b: number) => (root[find(a)] = find(b));
+  blocks.forEach((_, i) => {
+    for (const [j, len] of nbs[i]) if ((majorNbs[i].get(j) ?? 0) + (secondaryNbs[i].get(j) ?? 0) < len * 0.5) join(i, j);
+  });
+  const total = blocks.reduce((a, b) => a + b.w, 0) || 1;
+  const share = total / k;
+  for (;;) {
+    const w = new Map<number, number>();
+    blocks.forEach((b, i) => w.set(find(i), (w.get(find(i)) ?? 0) + b.w));
+    // Too many districts for the count, or one too small: join the smallest to its longest neighbour.
+    const small = [...w].sort((a, b) => a[1] - b[1])[0];
+    if (w.size <= 1 || (w.size <= k && small[1] >= share * 0.5)) break;
+    const along = new Map<number, number>();
+    blocks.forEach((_, i) => {
+      if (find(i) !== small[0]) return;
+      for (const [j, len] of nbs[i]) if (find(j) !== small[0]) along.set(find(j), (along.get(find(j)) ?? 0) + len);
+    });
+    // An island (touching no other district) goes with the biggest district; reconnecting fixes it later.
+    const to = along.size ? [...along].sort((a, b) => b[1] - a[1])[0][0] : [...w].sort((a, b) => b[1] - a[1])[0][0];
+    if (to === small[0]) break;
+    join(small[0], to);
+  }
+  const groups = new Map<number, number[]>();
+  blocks.forEach((_, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), i]));
+  const out = [...groups.values()].map((ids) => {
+    const exact = ids.reduce((a, i) => a + blocks[i].w, 0) / share;
+    return { ids, exact, parts: Math.max(1, Math.floor(exact)) };
+  });
+  // Largest remainders get the territories still to hand out; smallest give them back when over.
+  let left = k - out.reduce((a, d) => a + d.parts, 0);
+  for (const d of [...out].sort((a, b) => b.exact - b.parts - (a.exact - a.parts))) if (left > 0) (d.parts++, left--);
+  for (const d of [...out].sort((a, b) => a.exact - a.parts - (b.exact - b.parts))) if (left < 0 && d.parts > 1) (d.parts--, left++);
+  return out.map(({ ids, parts }) => ({ ids, parts }));
 }
 
 /** Straight lines `step` degrees apart across an envelope, both ways, for dividing large fields. */
@@ -1192,6 +1259,8 @@ export interface SplitStage {
 export function splitStages(boundary: Area, osm: OsmData, opt: SplitOptions): SplitStage[] {
   const index = new BuildingIndex(osm.buildings);
   const area = clean(toJsts(despike(boundary)));
+  const roadsOnly = opt.roadsOnly !== false;
+  // Roads only: footpaths, service lanes and tracks (level 3) are too small to be a border people can find.
   const byLevel = [0, 1, 2, 3].map((lv) =>
     opt.levels[lv]
       ? osm.lines.filter((l) => l.level === lv && l.coords.length > 1).map((l) => factory.createLineString(l.coords.map(([x, y]) => new Coordinate(x, y))))
@@ -1214,7 +1283,7 @@ export function splitStages(boundary: Area, osm: OsmData, opt: SplitOptions): Sp
   // Cut along dead-end roads (or a straight line as a last resort) until every piece fits.
   const roadCut = (piece: Piece, beat: Beat, depth = 0): Piece[] => {
     if (!tooBig(piece) || depth > 6) return [piece];
-    const halves = cutAlongRoads(piece, allRoads, index, opt.min, part(beat, 0, 0.5));
+    const halves = cutAlongRoads(piece, allRoads, index, opt.min, part(beat, 0, 0.5), roadsOnly);
     if (halves.length < 2) return halves;
     const total = halves.reduce((a, h) => a + h.n, 0) || 1;
     let done = 0;
@@ -1242,6 +1311,11 @@ export function splitStages(boundary: Area, osm: OsmData, opt: SplitOptions): Sp
         return work(p, (d, f) => beat(`${label}: ${d}`, from + (done / total - from) * f));
       });
     };
+
+  // Roads only: a tidying stage is kept only if it leaves no more territories badly sized than before.
+  const badly = (ps: Piece[]) => ps.filter((p) => p.n < opt.min * 0.5 || p.n > opt.max * 1.5).length;
+  // Sharing out ground alone may leave a territory with no houses on purpose, so then it doesn't apply.
+  const noWorse = (before: Piece[], after: Piece[]) => (opt.evenBy === 'area' || badly(after) <= badly(before) ? after : before);
 
   return [
     keepWater
@@ -1278,7 +1352,8 @@ export function splitStages(boundary: Area, osm: OsmData, opt: SplitOptions): Sp
         // Empty slivers (road islands, water edges) are dropped first so they don't count as territories.
         const target = Math.min(opt.count || Infinity, MAX_TERRITORIES);
         // Fold tiny pieces into a neighbour (or, if they touch none, the nearest territory) first.
-        const kept = all.filter(notSliver);
+        // Roads only: a strip with no houses (between two carriageways, say) joins a neighbour instead of being left out as a gap.
+        const kept = roadsOnly ? all : all.filter(notSliver);
         const tiny = (kept.reduce((a, p) => a + p.n, 0) / Math.min(target, kept.length)) * 0.3;
         const ps = absorbStrays(mergeSmall(kept, tiny, Infinity, part(beat, 0, 0.05)), Math.min(target, kept.length), part(beat, 0.05, 0.1));
         // Joining down to the count aims each join at the average size, so sizes come out even.
@@ -1292,7 +1367,7 @@ export function splitStages(boundary: Area, osm: OsmData, opt: SplitOptions): Sp
           for (let tries = 0; out.length < target && tries < target * 2; tries++) {
             beat(`${out.length} of ${target} territories; cutting the biggest one`, 0.1 + (0.8 * out.length) / target);
             const big = out.reduce((a, p) => (p.n > a.n ? p : a));
-            const halves = cutAlongRoads(big, allRoads, index, Math.min(opt.min, big.n / 4)).filter(notSliver);
+            const halves = cutAlongRoads(big, allRoads, index, Math.min(opt.min, big.n / 4), noBeat, roadsOnly).filter(notSliver);
             if (halves.length < 2) break;
             out = [...out.filter((p) => p !== big), ...halves];
           }
@@ -1310,10 +1385,13 @@ export function splitStages(boundary: Area, osm: OsmData, opt: SplitOptions): Sp
         const sub = wet.length ? part(beat, 0.05, 1) : beat;
         // An exact number of territories asks for even sizes; otherwise any size from min to max will do.
         const bounds = opt.count ? undefined : { min: opt.min, max: opt.max };
-        return evenOut(ps, allRoads, index, sub, opt.levels[0] ? byLevel[0] : [], opt.levels[1] ? byLevel[1] : [], opt.evenBy ?? 'houses', wet, bounds);
+        const evened = evenOut(ps, allRoads, index, sub, opt.levels[0] ? byLevel[0] : [], opt.levels[1] ? byLevel[1] : [], opt.evenBy ?? 'houses', wet, bounds, roadsOnly);
+        return roadsOnly ? noWorse(ps, evened) : evened;
       },
     },
-    ...(opt.trimStrips === false ? [] : [{ name: 'Removing narrow strips', weight: 1, run: (ps: Piece[], beat: Beat) => trimStrips(ps, index, beat) }]),
+    ...(opt.trimStrips === false
+      ? []
+      : [{ name: 'Removing narrow strips', weight: 1, run: (ps: Piece[], beat: Beat) => (roadsOnly ? noWorse(ps, trimStrips(ps, index, beat)) : trimStrips(ps, index, beat)) }]),
     {
       name: 'Including small ponds',
       weight: 1,
@@ -1369,9 +1447,18 @@ export function despike(a: Area): Area {
   const out: Area = a.type === 'Polygon' ? { type: 'Polygon', coordinates: polys[0] } : { type: 'MultiPolygon', coordinates: polys };
   const g = toJsts(out);
   // Removing a tip can, rarely, make an outline cross itself; then repair it, and keep the original if that loses ground.
-  if (g.isValid()) return out;
+  if (g.isValid()) return dropSlivers(out);
   const fixed = clean(g);
-  return Math.abs(fixed.getArea() - toJsts(a).getArea()) < toJsts(a).getArea() * 0.01 ? toArea(fixed) : a;
+  return dropSlivers(Math.abs(fixed.getArea() - toJsts(a).getArea()) < toJsts(a).getArea() * 0.01 ? toArea(fixed) : a);
+}
+
+/** Drop pieces under 0.1% of a territory: leftovers of a repair, never a real part of it. */
+function dropSlivers(a: Area): Area {
+  if (a.type !== 'MultiPolygon') return a;
+  const parts = a.coordinates.map((c) => ({ c, s: toJsts({ type: 'Polygon', coordinates: c }).getArea() }));
+  const total = parts.reduce((t, p) => t + p.s, 0);
+  const kept = parts.filter((p) => p.s >= total * 0.001).map((p) => p.c);
+  return kept.length === 1 ? { type: 'Polygon', coordinates: kept[0] } : { type: 'MultiPolygon', coordinates: kept };
 }
 
 export const toResults = (ps: Piece[]): SplitResult[] =>
