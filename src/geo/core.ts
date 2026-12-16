@@ -47,8 +47,9 @@ function polygonsOf(g: G): G[] {
 export function clean(g: G): G {
   if (g.isValid()) return g;
   const fixed = g.buffer(0);
-  if (!fixed.isEmpty()) return fixed;
-  // buffer(0) can wipe out an outline that crosses itself (seen in imported KML); rebuild it from its edges.
+  // buffer(0) can wipe out an outline that crosses itself, or keep only a small loop of it (seen in imported KML and
+  // after snapping); then rebuild it from its edges.
+  if (!fixed.isEmpty() && fixed.getArea() >= Math.abs(g.getArea()) * 0.9) return fixed;
   try {
     const noded = new GeometryNoder(PM).node(list([g.getBoundary()]));
     const pz = new Polygonizer();

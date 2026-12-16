@@ -2,6 +2,7 @@
 // only border points within `reach` metres move, onto the nearest line, and between two moved points
 // that landed on the same line the border follows that line. Everything farther away stays exactly where it was.
 import type { Area } from '../types';
+import { despike } from './core';
 
 type XY = [number, number];
 type Hit = { line: number; seg: number; t: number; p: XY };
@@ -146,7 +147,8 @@ const cellFor = (reach: number) => (reach / 111000) * 4;
 export function snapToLines(areas: Area[], roads: XY[][], reach = 15): Area[] {
   const lines: Line[] = roads.filter((r) => r.length > 1).map((pts) => ({ pts, closed: false }));
   const index = new SegmentIndex(lines, cellFor(reach));
-  return areas.map((a) => shape(rings(a).map((poly) => poly.map((r) => snapRing(r, index, lines, reach, () => false)))));
+  // Following a road can leave an out-and-back spike or a crossing; despike removes the one and repairs the other.
+  return areas.map((a) => despike(shape(rings(a).map((poly) => poly.map((r) => snapRing(r, index, lines, reach, () => false))))));
 }
 
 /**
@@ -163,7 +165,7 @@ export function snapToNeighbours(areas: Area[], reach = 10, outline?: Area): Are
     const lines: Line[] = [...edge];
     out.forEach((a, i) => rings(a).forEach((poly) => poly.forEach((r) => (lines.push({ pts: r, closed: true }), owner.push(i)))));
     const index = new SegmentIndex(lines, cellFor(reach));
-    out[k] = shape(rings(out[k]).map((poly) => poly.map((r) => snapRing(r, index, lines, reach, (li) => owner[li] === k))));
+    out[k] = despike(shape(rings(out[k]).map((poly) => poly.map((r) => snapRing(r, index, lines, reach, (li) => owner[li] === k)))));
   }
   return out;
 }
