@@ -43,7 +43,15 @@ out skel center qt;
 node["building"](${bbox});
 out skel qt;
 node["place"~"^(town|village|suburb|quarter|neighbourhood|hamlet|locality|isolated_dwelling)$"]["name"](${bbox});
-out body qt;`;
+out body qt;
+(
+  nwr["name"]["amenity"~"^(hospital|clinic|school|college|university|place_of_worship|bank|fuel|police|post_office|bus_station|marketplace|townhall|community_centre|cinema|pharmacy|library)$"](${bbox});
+  nwr["name"]["shop"](${bbox});
+  nwr["name"]["leisure"~"^(park|stadium|playground)$"](${bbox});
+  node["name"]["highway"~"^(traffic_signals|bus_stop)$"](${bbox});
+  node["name"]["railway"~"^(station|halt|level_crossing)$"](${bbox});
+);
+out tags center qt;`;
 }
 
 interface OsmElement {
@@ -135,8 +143,16 @@ function parse(json: { elements: OsmElement[] }, bbox: OsmData['bbox']): OsmData
   const buildings: [number, number][] = [];
   const waterEls: OsmElement[] = [];
   const places: OsmData['places'] = [];
+  const pois: NonNullable<OsmData['pois']> = [];
   for (const el of json.elements) {
     const tags = el.tags ?? {};
+    // Landmark candidates come with their tags (buildings come without), so they are told apart here.
+    const kind = tags.name && !tags.place ? (tags.amenity ?? (tags.shop && 'shop') ?? tags.leisure ?? tags.railway ?? (tags.highway === 'traffic_signals' || tags.highway === 'bus_stop' ? tags.highway : undefined)) : undefined;
+    const spot = el.center ?? (el.lat !== undefined ? { lat: el.lat, lon: el.lon! } : undefined);
+    if (kind && spot && !el.geometry) {
+      pois.push({ name: tags.name, kind, at: [spot.lon, spot.lat] });
+      continue;
+    }
     if (el.type === 'node' && tags.place && tags.name) {
       const names: Record<string, string> = { default: tags.name };
       for (const [k, v] of Object.entries(tags)) if (k.startsWith('name:')) names[k.slice(5)] = v;
@@ -146,7 +162,7 @@ function parse(json: { elements: OsmElement[] }, bbox: OsmData['bbox']): OsmData
     else if (tags.natural === 'water' || tags.waterway === 'riverbank') waterEls.push(el);
     else if (el.type === 'way' && el.geometry) {
       const level = levelOf(tags);
-      if (level >= 0) lines.push({ level, coords: el.geometry.map((g) => [g.lon, g.lat]) });
+      if (level >= 0) lines.push({ level, coords: el.geometry.map((g) => [g.lon, g.lat]), ...(tags.name ? { name: tags.name } : {}) });
     }
   }
   const water: Area[] = [];
@@ -155,5 +171,5 @@ function parse(json: { elements: OsmElement[] }, bbox: OsmData['bbox']): OsmData
     const g = f.geometry;
     if (g && (g.type === 'Polygon' || g.type === 'MultiPolygon')) water.push(g);
   }
-  return { bbox, fetchedAt: new Date().toISOString(), lines, water, buildings, places };
+  return { bbox, fetchedAt: new Date().toISOString(), lines, water, buildings, places, pois };
 }

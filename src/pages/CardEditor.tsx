@@ -9,6 +9,9 @@ import { byNumber } from './TerritoriesPage';
 import { listenForNamingToken, openManager, outlines, sendWhenReady } from '../sync';
 import { fetchNames, type FetchedNames } from '../namesFetch';
 import { applyIncomingNames } from '../incomingNames';
+import { autoLandmarks } from '../geo/landmarks';
+import { fetchOsm } from '../geo/osm';
+import { loadOsm, saveOsm } from '../store';
 
 const ll = ([lon, lat]: [number, number]): L.LatLngTuple => [lat, lon];
 const lonLat = (p: L.LatLng): [number, number] => [p.lng, p.lat];
@@ -67,6 +70,25 @@ export default function CardEditor({ project, update }: PageProps) {
   // A box still on its own spot was never placed: new from the naming link.
   const fresh = (l: Landmark) => !!l.text.trim() && l.box[0] === l.at[0] && l.box[1] === l.at[1];
   const unplaced = project.territories.filter((x) => x.landmarks?.some(fresh)).map((x) => x.id);
+  /** Landmarks on the border of every card that has none yet; their boxes are then placed with "Place new boxes". */
+  async function findLandmarks() {
+    setArranged('Looking for landmarks on the borders…');
+    try {
+      let osm = await loadOsm();
+      if (!osm) return setArranged('Download the map data on the Split page first.');
+      if (!osm.pois) {
+        setArranged('Downloading shops, hospitals and road names…');
+        osm = await fetchOsm(osm.bbox, () => {});
+        await saveOsm(osm);
+      }
+      const found = new Map(project.territories.filter((x) => !x.landmarks?.length).map((x) => [x.id, autoLandmarks(x.geometry, osm!)]));
+      update((p) => ({ ...p, territories: p.territories.map((x) => (found.get(x.id)?.length ? { ...x, landmarks: found.get(x.id) } : x)) }), true);
+      const n = [...found.values()].filter((l) => l.length).length;
+      setArranged(`Added landmarks to ${n} of ${found.size} cards that had none. Press "Place new boxes" to put their labels beside the territory.`);
+    } catch (e) {
+      setArranged(`Could not find landmarks: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
   /** Re-place the landmark boxes on these cards (only the unplaced ones with `onlyNew`); one Undo puts them all back. */
   function arrange(ids: string[], onlyNew = false) {
     let touching = 0;
@@ -208,6 +230,9 @@ export default function CardEditor({ project, update }: PageProps) {
             </button>
           </div>
         ))}
+        <button className="btn ghost" onClick={() => void findLandmarks()} title="Junctions, shops, hospitals and the like that sit on each border; cards that already have landmarks are left as they are">
+          Find landmarks on the borders
+        </button>
         {project.territories.some((x) => x.landmarks?.some((l) => l.text.trim())) && (
           <div className="toolbar small">
             {marks.some((l) => l.text.trim()) && (

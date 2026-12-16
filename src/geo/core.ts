@@ -173,6 +173,126 @@ function compactness(g: G): number {
   return p ? (4 * Math.PI * g.getArea()) / (p * p) : 0;
 }
 
+/**
+ * How much a territory looks like the owner's best ones (Yelahanka 19-25, 2026-12-17): compact (Polsby-Popper
+ * about 0.55 or more) and filling most of its convex hull (0.86 or more). 1 or more is good; under 0.7 needs a check.
+ */
+export function shapeScore(g: G): number {
+  const hull = g.convexHull().getArea();
+  return Math.min(compactness(g) / 0.55, hull ? g.getArea() / hull / 0.86 : 0);
+}
+
+/**
+ * Roads only: a poorly shaped territory and one neighbour are put together and cut again along one road
+ * inside them, when that gives both a better shape and keeps their sizes in range.
+ */
+/** Some shapes (lakes kept inside, holes) make the polygonizer fail; then there is no cut. */
+const tryPolygonize = (area: G, lines: G[]): G[] => {
+  try {
+    return polygonize(area, lines);
+  } catch {
+    return [];
+  }
+};
+
+function reshape(ps: Piece[], roads: G[], index: BuildingIndex, min: number, max: number, beat: Beat): Piece[] {
+  const out = [...ps];
+  const score = (p: Piece) => shapeScore(p.g);
+  // A long strip along many territories (between a railway and a road, say) is cut at its cross roads and
+  // each part joins the territory it shares the longest border with.
+  const spread = (i: number): boolean => {
+    const a = out[i];
+    const faces = tryPolygonize(a.g, linesInto(a.g, roads));
+    if (faces.length < 2) return false;
+    // Each part goes to the neighbour it shares most border with that still has room; parts in a row
+    // count towards that room as they are handed out.
+    const extra = new Map<number, number>();
+    const grow = new Map<number, G[]>();
+    for (const f of faces) {
+      const edge = f.getBoundary();
+      const fn = index.count(f);
+      const nbs = out
+        .map((b, j) => ({ j, l: j === i || !f.getEnvelopeInternal().intersects(b.g.getEnvelopeInternal()) ? 0 : edge.intersection(b.g.buffer(1e-6)).getLength() }))
+        .filter((x) => x.l > 0)
+        .sort((x, y) => y.l - x.l);
+      const pick = nbs.find(({ j }) => out[j].n + (extra.get(j) ?? 0) + fn <= max * 1.6);
+      if (!pick) return false;
+      extra.set(pick.j, (extra.get(pick.j) ?? 0) + fn);
+      grow.set(pick.j, [...(grow.get(pick.j) ?? []), f]);
+    }
+    const next = new Map<number, G>();
+    for (const [j, add] of grow) {
+      const u = union([out[j].g, ...add]);
+      if (u.getNumGeometries() > 1) return false;
+      next.set(j, u);
+    }
+    for (const [j, g] of next) out[j] = { g, n: index.count(g) };
+    out.splice(i, 1);
+    return true;
+  };
+  // A territory wholly inside another (it touches only that one, and not the outer edge) joins it:
+  // no one can reach it without walking through the other.
+  const edge = ps.length ? union(ps.map((p) => p.g)).getBoundary() : null;
+  for (let i = out.length - 1; i >= 0; i--) {
+    const a = out[i];
+    if (!edge || a.g.distance(edge) < 1e-6) continue;
+    const nbs = out.map((b, j) => j).filter((j) => j !== i && a.g.getEnvelopeInternal().intersects(out[j].g.getEnvelopeInternal()) && a.g.distance(out[j].g) < 1e-6);
+    if (nbs.length !== 1) continue;
+    const g = union([out[nbs[0]].g, a.g]);
+    if (g.getNumGeometries() > 1) continue;
+    out[nbs[0]] = { g, n: out[nbs[0]].n + a.n };
+    out.splice(i, 1);
+  }
+  for (let round = 0; round < 3; round++) {
+    let changed = false;
+    const order = out.map((p, i) => ({ i, s: score(p) })).filter((x) => x.s < 0.8).sort((a, b) => a.s - b.s);
+    for (const [k, { i }] of order.entries()) {
+      beat(`Reshaping territory ${k + 1} of ${order.length}`, (round + k / Math.max(1, order.length)) / 3);
+      const a = out[i];
+      if (!a) continue;
+      const before = score(a);
+      let best: { j: number; parts: Piece[]; s: number } | null = null;
+      // A strip (owner, 2026-12-16: "join it to a neighbour") goes whole into the neighbour that suits it best.
+      let join: { j: number; g: G; s: number } | null = null;
+      for (const [j, b] of out.entries()) {
+        if (j === i || !a.g.getEnvelopeInternal().intersects(b.g.getEnvelopeInternal())) continue;
+        if (a.g.distance(b.g) > 1e-6) continue;
+        const both = union([a.g, b.g]);
+        if (both.getNumGeometries() > 1) continue;
+        const old = Math.min(before, score(b));
+        if (before < 0.4 && a.n + b.n <= max * 1.6) {
+          const s1 = shapeScore(both);
+          if (s1 > before + 0.1 && (!join || s1 > join.s)) join = { j, g: both, s: s1 };
+        }
+        for (const line of linesInto(both, roads).sort((x, y) => y.getLength() - x.getLength()).slice(0, 40)) {
+          const faces = tryPolygonize(both, [line]);
+          if (faces.length < 2) continue;
+          const counted = faces.map((g) => ({ g, n: index.count(g) }));
+          const parts = counted.length > 2 ? mergeSmall(counted, Infinity, Infinity, noBeat, true, 2) : counted;
+          if (parts.length !== 2 || parts.some((p) => p.n < min * 0.6 || p.n > max * 1.3)) continue;
+          const s2 = Math.min(...parts.map(score));
+          if (s2 > old + 0.1 && (!best || s2 > best.s)) best = { j, parts, s: s2 };
+        }
+      }
+      if (best) {
+        out[i] = best.parts[0];
+        out[best.j] = best.parts[1];
+        changed = true;
+      } else if (before < 0.3 && spread(i)) {
+        changed = true;
+        break;
+      } else if (join) {
+        out[join.j] = { g: join.g, n: a.n + out[join.j].n };
+        out.splice(i, 1);
+        changed = true;
+        break; // indexes moved: start the round again
+      }
+    }
+    if (!changed) break;
+  }
+  return out;
+}
+
 /** Progress inside one stage: what is happening, and how far along that stage is (0–1). */
 export type Beat = (detail: string, fraction: number) => void;
 const noBeat: Beat = () => {};
@@ -329,7 +449,7 @@ function outlineTest(g: G): (x: number, y: number) => boolean {
 }
 
 /** Lines that run into the area's interior, not just along its edge. */
-function linesInto(area: G, lines: G[]): G[] {
+export function linesInto(area: G, lines: G[]): G[] {
   const env = area.getEnvelopeInternal();
   const near = lines.filter((l) => env.intersects(l.getEnvelopeInternal()));
   if (!near.length) return [];
@@ -1406,6 +1526,7 @@ export function splitStages(boundary: Area, osm: OsmData, opt: SplitOptions): Sp
         return kept.map((p, i) => ({ ...p, g: dissolve(polygonsOf(filled[i])) }));
       },
     },
+    ...(roadsOnly && opt.evenBy !== 'area' ? [{ name: 'Tidying shapes', weight: 2, run: (ps: Piece[], beat: Beat) => reshape(ps, allRoads, index, opt.min, opt.max, beat) }] : []),
     // Last: no spikes or slits, lines that run into or out of a territory and stop.
     { name: 'Tidying borders', weight: 1, run: (ps) => ps.map((p) => ({ ...p, g: toJsts(despike(toArea(p.g))) })) },
   ];

@@ -1,9 +1,10 @@
 // Automatic first draft of a congregation's territories from its boundary: split, number, suggest
 // locality names, and point out territories worth merging. Runs without a browser (GitHub Actions)
 // and gives a normal generator project, so the owner opens it and carries on by hand.
-import { autoSplit, BuildingIndex, clean, sweepOrder, suggestLocality, toJsts, union, toArea } from '../geo/core';
+import { autoSplit, BuildingIndex, clean, shapeScore, sweepOrder, suggestLocality, toJsts, union, toArea } from '../geo/core';
 import { styleOf, type Style } from '../geo/style';
 import { borderReport } from '../geo/borders';
+import { autoLandmarks } from '../geo/landmarks';
 import type { ImportedShape } from '../geo/kml';
 import { defaultSettings, MIN_TERRITORIES, newProject, uid, type Area, type OsmData, type Project, type Territory } from '../types';
 
@@ -23,6 +24,12 @@ export const LEARNED = {
   compact: 0.58,
   freeDrawn: 0.11,
 };
+
+/**
+ * The owner's best Yelahanka cards (19-25, 2026-12-17) hold 95-132 houses in compact blocks. Drafts split
+ * that small, as many territories as the roads allow, and the reviewer picks which neighbours to merge.
+ */
+export const SMALL = { min: 60, max: 130 };
 
 /** What the request form asked for, read from the bracket labels at the start of the request details. */
 export interface Wish {
@@ -139,7 +146,8 @@ export function draftProject(
       return { id: uid(), number: n.number, locality: n.locality || suggestLocality(s.geometry, osm.places, 'en'), geometry: s.geometry, buildings: index.count(clean(toJsts(s.geometry))) };
     });
   } else {
-    const pieces = autoSplit(boundary, osm, { min: opt.min, max: opt.max, levels: [true, true, true, true], ...(wish.count ? { count: wish.count } : {}) });
+    // A wanted number is a minimum: smaller territories than SMALL only when it asks for more of them.
+    const pieces = autoSplit(boundary, osm, { min: Math.min(opt.min, SMALL.min), max: Math.min(opt.max, SMALL.max), levels: [true, true, true, true], evenBy: 'houses', water: 'include' });
     territories = sweepOrder(pieces).map((r, i) => ({
       id: uid(),
       number: String(i + 1),
@@ -154,7 +162,8 @@ export function draftProject(
   if (!kept) {
     const { rows } = borderReport(territories.map((t) => t.geometry), boundary, osm);
     rows.forEach((r, i) => {
-      const why = [r.off > 0.25 ? `${Math.round(r.off * 100)}% of its border follows no road, railway or water` : '', r.tail > 0.04 ? 'it has a thin tail or strip' : ''].filter(Boolean);
+      const shape = shapeScore(clean(toJsts(territories[i].geometry)));
+      const why = [shape < 0.7 ? 'its shape is long or ragged' : '', r.off > 0.25 ? `${Math.round(r.off * 100)}% of its border follows no road, railway or water` : '', r.tail > 0.04 ? 'it has a thin tail or strip' : ''].filter(Boolean);
       if (why.length) Object.assign(territories[i], { needsCheck: true, notes: `Check: ${why.join('; ')}.` });
     });
   }
@@ -166,11 +175,14 @@ export function draftProject(
       t.notes = `Suggested: merge with ${b} (${m.why}; ${m.houses} houses together).`;
     }
 
+  // Landmarks on each border, for the reviewer to keep, rename or delete.
+  for (const t of territories) if (!t.landmarks?.length) t.landmarks = autoLandmarks(t.geometry, osm);
+
   const byName = new Map<string, string[]>();
   for (const t of territories) if (t.locality) byName.set(t.locality, [...(byName.get(t.locality) ?? []), t.number]);
   const style = styleOf(territories.map((t) => t.geometry), osm, index);
   const warnings: string[] = [];
-  if (wish.count && !kept && territories.length !== wish.count)
+  if (wish.count && !kept && territories.length < wish.count)
     warnings.push(`You asked for ${wish.count} territories; the roads allowed ${territories.length}.`);
   if (wish.count && !kept && opt.max > LEARNED.mergeUpTo)
     warnings.push(`${wish.count} territories gives about ${Math.round((opt.min + opt.max) / 2)} houses in each; hand-drawn ones hold ${LEARNED.min}–${LEARNED.max}.`);
