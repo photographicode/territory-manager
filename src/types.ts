@@ -120,11 +120,13 @@ export interface OsmData {
   bbox: [number, number, number, number];
   fetchedAt: string;
   /** Barrier lines; level 0 = major (rail, river, primary roads) .. 3 = lanes. */
-  lines: { level: number; coords: [number, number][] }[];
+  lines: { level: number; coords: [number, number][]; name?: string }[];
   water: Area[];
   buildings: [number, number][];
   /** Named places; `names` holds `default` plus language codes such as `en`, `ml`. */
   places: { names: Record<string, string>; kind: string; at: [number, number] }[];
+  /** Named shops, hospitals, schools, places of worship and the like, for landmarks. Missing in data saved before 2026-12-17. */
+  pois?: { name: string; kind: string; at: [number, number] }[];
 }
 
 export const defaultSettings = (): Settings => ({
@@ -132,7 +134,7 @@ export const defaultSettings = (): Settings => ({
   sizeMode: 'count',
   territoryCount: 0,
   evenBy: 'both',
-  water: 'exclude',
+  water: 'include',
   minBuildings: 150,
   maxBuildings: 250,
   levels: [true, true, true, true],

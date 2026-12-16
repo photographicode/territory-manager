@@ -9,7 +9,9 @@ const project: Project = JSON.parse(readFileSync(projectFile, 'utf8'));
 const osm: OsmData = JSON.parse(readFileSync(osmFile, 'utf8'));
 const b = project.boundary as unknown as Area | { geometry: Area };
 const boundary = 'geometry' in b ? b.geometry : b;
-const s = project.settings;
+// SIZE=min-max splits by houses instead of the project's own sizes, to try other sizes.
+const size = process.env.SIZE?.split('-').map(Number);
+const s = size ? { ...project.settings, sizeMode: 'houses' as const, minBuildings: size[0], maxBuildings: size[1], water: 'include' as const, evenBy: 'houses' as const } : project.settings;
 console.time('split');
 const res = autoSplit(boundary, osm, {
   min: s.minBuildings,
