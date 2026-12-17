@@ -293,6 +293,244 @@ function reshape(ps: Piece[], roads: G[], index: BuildingIndex, min: number, max
   return out;
 }
 
+/**
+ * How a person draws it (owner, Yelahanka review 2026-12-17): borders run along the roads, a territory has no
+ * tail reaching into its neighbour and no notch bitten out of it, and nobody minds 10-20 houses more or less.
+ * So a whole road block moves to the neighbour it belongs with: the one it shares the most border with, where
+ * a border along a main road (one people don't cross) counts for little.
+ */
+export const SQUARE_TOLERANCE = 20;
+const MAIN_TIE = 0.3; // a shared border along a main road counts this much
+function squareOff(ps: Piece[], roads: G[], main: G[], index: BuildingIndex, min: number, max: number, beat: Beat, focus?: Set<Piece>, streets: G[] = roads): Piece[] {
+  let out = ps.map((p) => ({ ...p }));
+  // With a focus (cards the owner flagged), only moves that touch a flagged card are made; it keeps its flag as it changes.
+  const flagged = new Set(focus ? ps.flatMap((p, i) => (focus.has(p) ? [i] : [])) : []);
+  const isFlagged = (p: Piece) => flagged.has((p as Piece & { _i?: number })._i ?? -1);
+  out.forEach((p, i) => ((p as Piece & { _i?: number })._i = i));
+  if (out.length < 2) return out;
+  const m = 111320 * Math.cos((out[0].g.getInteriorPoint().getY() * Math.PI) / 180);
+  const eps = 1 / m; // 1 m
+  // Overlays on road-cut blocks sometimes hit a rounding clash; that move is then left out.
+  const safe = <T,>(fn: () => T): T | null => {
+    try {
+      return fn();
+    } catch {
+      return null;
+    }
+  };
+  const near = (a: G, b: G) => a.getEnvelopeInternal().intersects(b.getEnvelopeInternal()) && a.distance(b) < 1e-6;
+  const solid = (g: G) => polygonsOf(clean(g)).filter((p) => p.getArea() * m * m > 200);
+  const mainNear = (g: G) => {
+    const env = g.getEnvelopeInternal();
+    const ls = main.filter((l) => env.intersects(l.getEnvelopeInternal()));
+    return ls.length ? union(ls.map((l) => l.buffer(15 / m))) : null;
+  };
+  // How strongly a block is tied to an area: shared border length, a main road's share counted at MAIN_TIE.
+  const tie = (f: G, area: G, mains: G | null) =>
+    safe(() => {
+      const shared = f.getBoundary().intersection(area.buffer(eps));
+      const len = shared.getLength();
+      return !len || !mains ? len : len - (1 - MAIN_TIE) * shared.intersection(mains).getLength();
+    }) ?? 0;
+  const blocksOf = (g: G) =>
+    tryPolygonize(g, linesInto(g, roads))
+      .map((f) => safe(() => clean(f)))
+      .filter((f) => f && !f.isEmpty() && f.getArea() * m * m > 200 && f.getArea() < g.getArea() * 0.4);
+  const lo = min - SQUARE_TOLERANCE;
+  const hi = max + SQUARE_TOLERANCE;
+
+  // A territory almost wholly inside another joins it, whatever its size: no one reaches it without walking through the other.
+  for (let i = out.length - 1; i >= 0; i--) {
+    const a = out[i];
+    const per = a.g.getBoundary().getLength();
+    const host = out.findIndex((b, j) => j !== i && near(a.g, b.g) && tie(a.g, b.g, null) > 0.9 * per);
+    if (host < 0 || (focus && !isFlagged(a) && !isFlagged(out[host]))) continue;
+    const g = safe(() => solid(union([out[host].g, a.g])));
+    if (!g || g.length !== 1) continue;
+    out[host] = { ...out[host], g: dissolve(g), n: out[host].n + a.n };
+    out.splice(i, 1);
+  }
+
+  // Then a person's eye: border blocks change sides where both territories come out squarer.
+  const GOOD = 0.9;
+  for (let pass = 0; pass < 8; pass++) {
+    let moved = 0;
+    const poor = out
+      .map((p, i) => ({ i, s: shapeScore(p.g) }))
+      .filter((x) => (focus ? isFlagged(out[x.i]) : x.s < 0.85))
+      .sort((x, y) => x.s - y.s);
+    for (const [k, { i }] of poor.entries()) {
+      beat(`Squaring off territory ${k + 1} of ${poor.length}`, (pass + k / Math.max(1, poor.length)) / 8);
+      const a = out[i];
+          let best: { from: number; to: number; f: G; fn: number; gain: number } | null = null;
+      // Moves out of this territory (a tail) and into it (a notch bitten out by a neighbour).
+      const tries: { from: number; to: number; f: G }[] = [];
+      for (const [j, b] of out.entries()) {
+        if (j === i || !near(a.g, b.g)) continue;
+        for (const f of blocksOf(a.g)) if (near(f, b.g)) tries.push({ from: i, to: j, f });
+        for (const f of blocksOf(b.g)) if (near(f, a.g)) tries.push({ from: j, to: i, f });
+      }
+      for (const t of tries) {
+        const src = out[t.from];
+        const dst = out[t.to];
+        const fn = index.count(t.f);
+        if (src.n - fn < lo || dst.n + fn > hi) continue;
+        const mains = mainNear(t.f);
+        // A block joins only across a road people walk over, not only across a main road.
+        if (tie(t.f, dst.g, mains) < 0.25 * t.f.getBoundary().getLength()) continue;
+        const rest = safe(() => solid(src.g.difference(t.f)));
+        const grown = safe(() => solid(union([dst.g, t.f])));
+        if (!rest || !grown || rest.length !== 1 || grown.length !== 1) continue;
+        const s0 = shapeScore(src.g);
+        const d0 = shapeScore(dst.g);
+        const s1 = shapeScore(rest[0]);
+        const d1 = shapeScore(grown[0]);
+        // A good card (the owner's "excellent examples") may lose next to nothing.
+        if ((s0 >= GOOD && s1 < s0 - 0.03) || (d0 >= GOOD && d1 < d0 - 0.03)) continue;
+        // Flagged: the flagged card must come out squarer and its neighbour hardly worse.
+        const fs = isFlagged(src) ? s1 - s0 : d1 - d0;
+        const os = isFlagged(src) ? d1 - d0 : s1 - s0;
+        const gain = focus ? (os < -0.05 ? -1 : fs + 0.25 * os) : Math.min(s1, d1) - Math.min(s0, d0) + 0.25 * (s1 + d1 - s0 - d0);
+        if (gain > 0.03 && (!best || gain > best.gain)) best = { ...t, fn, gain };
+      }
+      if (!best) continue;
+      const src = out[best.from];
+      const dst = out[best.to];
+      const rest = solid(src.g.difference(best.f));
+      const grown = solid(union([dst.g, best.f]));
+      out[best.from] = { ...src, g: dissolve(rest), n: src.n - best.fn };
+      out[best.to] = { ...dst, g: dissolve(grown), n: dst.n + best.fn };
+      moved++;
+    }
+    if (!moved) break;
+  }
+  // A border a person can't find (a footpath, a track, open ground) moves onto the streets: the ground between
+  // two territories is cut by streets only, and each street block goes whole to the one holding most of it.
+  for (let i = 0; i < out.length; i++) {
+    if (focus && !isFlagged(out[i])) continue;
+    beat(`Moving borders onto streets ${i + 1} of ${out.length}`, i / out.length);
+    for (let j = 0; j < out.length; j++) {
+      const a = out[i];
+      const b = out[j];
+      if (j === i || a.g.isEmpty() || b.g.isEmpty() || !near(a.g, b.g)) continue;
+      const both = safe(() => solid(union([a.g, b.g])));
+      if (!both || both.length !== 1) continue;
+      const faces = tryPolygonize(both[0], linesInto(both[0], streets)).filter((f) => f.getArea() * m * m > 50);
+      if (faces.length < 2) continue;
+      const toA: G[] = [];
+      const toB: G[] = [];
+      for (const f of faces) (safe(() => f.intersection(a.g).getArea()) ?? 0) >= f.getArea() / 2 ? toA.push(f) : toB.push(f);
+      if (!toA.length || !toB.length) continue;
+      const ga = safe(() => solid(union(toA)));
+      const gb = safe(() => solid(union(toB)));
+      if (!ga || !gb || ga.length !== 1 || gb.length !== 1) continue;
+      const na = index.count(ga[0]);
+      const nb = index.count(gb[0]);
+      if (na === a.n && nb === b.n && Math.abs(ga[0].getArea() - a.g.getArea()) < a.g.getArea() * 0.002) continue;
+      if ((na < lo && na < a.n) || (na > hi && na > a.n) || (nb < lo && nb < b.n) || (nb > hi && nb > b.n)) continue;
+      const sa = shapeScore(a.g);
+      const sb = shapeScore(b.g);
+      const s1 = shapeScore(ga[0]);
+      const s2 = shapeScore(gb[0]);
+      if (s1 < sa - 0.08 || s2 < sb - (sb >= GOOD ? 0.03 : 0.08)) continue;
+      out[i] = { ...a, g: dissolve(ga), n: na };
+      out[j] = { ...b, g: dissolve(gb), n: nb };
+    }
+  }
+
+  // Last, as a person redraws a line: a ragged territory and one neighbour are put together and cut again along
+  // the one street (no tracks or footpaths) that leaves both the squarest, sizes within the tolerance.
+  for (let round = 0; round < 3; round++) {
+    let changed = false;
+    const seeds = out
+      .map((p, i) => ({ i, s: shapeScore(p.g) }))
+      .filter((x) => (focus ? isFlagged(out[x.i]) : x.s < 0.6))
+      .sort((x, y) => x.s - y.s);
+    for (const [k, { i }] of seeds.entries()) {
+      beat(`Redrawing ragged territory ${k + 1} of ${seeds.length}`, k / Math.max(1, seeds.length));
+      const a = out[i];
+      const sa = shapeScore(a.g);
+      let best: { j: number; parts: Piece[]; gain: number } | null = null;
+      for (const [j, b] of out.entries()) {
+        if (j === i || !near(a.g, b.g)) continue;
+        const sb = shapeScore(b.g);
+        const both = safe(() => solid(union([a.g, b.g])));
+        if (!both || both.length !== 1) continue;
+        const lines = linesInto(both[0], streets).sort((x, y) => y.getLength() - x.getLength()).slice(0, 60);
+        for (const line of lines) {
+          const faces = tryPolygonize(both[0], [line]);
+          if (faces.length < 2) continue;
+          const counted = faces.map((g) => ({ g, n: index.count(g) }));
+          const parts = counted.length > 2 ? mergeSmall(counted, Infinity, Infinity, noBeat, true, 2) : counted;
+          if (parts.length !== 2) continue;
+          if (parts.some((p) => p.n < lo || p.n > hi)) continue;
+          // The part that overlaps a most keeps a's place (and its flag).
+          const ov = parts.map((p) => safe(() => p.g.intersection(a.g).getArea()) ?? 0);
+          const [pa, pb] = ov[0] >= ov[1] ? parts : [parts[1], parts[0]];
+          const s1 = shapeScore(pa.g);
+          const s2 = shapeScore(pb.g);
+          // A good neighbour may lose next to nothing; the ragged one must come out clearly squarer.
+          if ((sb >= GOOD && s2 < sb - 0.03) || s2 < Math.min(sb, 0.8) - 0.05) continue;
+          // Neither the ragged one nor another flagged card may come out worse.
+          if (s1 < sa + 0.02 || (isFlagged(b) && s2 < sb - 0.02)) continue;
+          const gain = s1 - sa + 0.5 * (s2 - sb);
+          if (gain > 0.1 && (!best || gain > best.gain)) best = { j, parts: [pa, pb], gain };
+        }
+      }
+      if (!best) continue;
+      out[i] = { ...a, g: best.parts[0].g, n: best.parts[0].n };
+      out[best.j] = { ...out[best.j], g: best.parts[1].g, n: best.parts[1].n };
+      changed = true;
+    }
+    if (!changed) break;
+  }
+  out = out.filter((p) => !p.g.isEmpty());
+  return out;
+}
+
+/**
+ * A pond split between territories goes whole to the one holding most of it (owner, 2026-12-17: "include ponds
+ * in that territory"), when neither comes out more ragged. Lakes over POND_MAX_M2 stay as the roads split them.
+ */
+function gatherPonds(ps: Piece[], water: Area[]): Piece[] {
+  const out = ps.map((p) => ({ ...p }));
+  if (!out.length) return out;
+  const m = 111320 * Math.cos((out[0].g.getInteriorPoint().getY() * Math.PI) / 180);
+  const all = union(out.map((p) => p.g)).getEnvelopeInternal();
+  const big = (g: G) => polygonsOf(clean(g)).filter((p) => p.getArea() * m * m > 200);
+  for (const raw of water) {
+    let w: G;
+    try {
+      w = clean(toJsts(raw));
+    } catch {
+      continue;
+    }
+    if (!w.getEnvelopeInternal().intersects(all)) continue;
+    const shares = out
+      .map((p, i) => ({ i, a: p.g.getEnvelopeInternal().intersects(w.getEnvelopeInternal()) ? p.g.intersection(w).getArea() : 0 }))
+      .filter((s) => s.a * m * m > 20)
+      .sort((x, y) => y.a - x.a);
+    if (shares.length < 2) continue;
+    if (w.getArea() * m * m > POND_MAX_M2) continue;
+    for (const s of shares.slice(1)) {
+      const k = out[s.i];
+      let keep: G[], grown: G[];
+      try {
+        keep = big(k.g.difference(w));
+        grown = big(union([out[shares[0].i].g, k.g.intersection(w)]));
+      } catch {
+        continue;
+      }
+      if (keep.length !== 1 || grown.length !== 1) continue;
+      // Only when neither territory comes out more ragged.
+      if (shapeScore(keep[0]) < shapeScore(k.g) - 0.02 || shapeScore(grown[0]) < shapeScore(out[shares[0].i].g) - 0.02) continue;
+      out[s.i] = { ...k, g: keep[0] };
+      out[shares[0].i] = { ...out[shares[0].i], g: grown[0] };
+    }
+  }
+  return out;
+}
+
 /** Progress inside one stage: what is happening, and how far along that stage is (0–1). */
 export type Beat = (detail: string, fraction: number) => void;
 const noBeat: Beat = () => {};
@@ -1527,6 +1765,10 @@ export function splitStages(boundary: Area, osm: OsmData, opt: SplitOptions): Sp
       },
     },
     ...(roadsOnly && opt.evenBy !== 'area' ? [{ name: 'Tidying shapes', weight: 2, run: (ps: Piece[], beat: Beat) => reshape(ps, allRoads, index, opt.min, opt.max, beat) }] : []),
+    ...(roadsOnly && opt.evenBy !== 'area'
+      ? [{ name: 'Squaring off along the roads', weight: 2, run: (ps: Piece[], beat: Beat) => squareOff(ps, allRoads, [...byLevel[0], ...byLevel[1]], index, opt.min, opt.max, beat, undefined, [...byLevel[0], ...byLevel[1], ...byLevel[2]]) }]
+      : []),
+    ...(keepWater ? [{ name: 'Keeping each pond in one territory', weight: 1, run: (ps: Piece[]) => gatherPonds(ps, osm.water) }] : []),
     // Last: no spikes or slits, lines that run into or out of a territory and stop.
     { name: 'Tidying borders', weight: 1, run: (ps) => ps.map((p) => ({ ...p, g: toJsts(despike(toArea(p.g))) })) },
   ];
@@ -1845,6 +2087,24 @@ function boundaryHasHole(boundary: G, hole: G): boolean {
       if (new IndexedPointInAreaLocator(h).locate(p) !== Location.EXTERIOR) return true;
     }
   return false;
+}
+
+/** Square off an existing split along the roads and keep each pond in one territory; order and count of areas kept where possible. */
+export function squareOffAreas(areas: Area[], osm: OsmData, opt: Pick<SplitOptions, 'min' | 'max' | 'levels'>, beat: Beat = noBeat, focus?: number[]): (Area | null)[] {
+  const index = new BuildingIndex(osm.buildings);
+  const line = (l: OsmData['lines'][number]) => factory.createLineString(l.coords.map(([x, y]) => new Coordinate(x, y)));
+  const roads = osm.lines.filter((l) => opt.levels[l.level] && l.coords.length > 1).map(line);
+  const main = osm.lines.filter((l) => l.level <= 1 && opt.levels[l.level] && l.coords.length > 1).map(line);
+  const tagged = areas.map((a, k) => ({ g: clean(toJsts(a)), n: 0, k }));
+  for (const t of tagged) t.n = index.count(t.g);
+  const streets = osm.lines.filter((l) => l.level <= 2 && opt.levels[l.level] && l.coords.length > 1).map(line);
+  const squared = squareOff(tagged, roads, main, index, opt.min, opt.max, beat, focus && new Set(focus.map((k) => tagged[k])), streets) as typeof tagged;
+  const done = gatherPonds(squared, osm.water) as typeof tagged;
+  // Each area comes back in its place; one absorbed whole by a neighbour comes back as null.
+  return areas.map((_, k) => {
+    const t = done.find((x) => x.k === k);
+    return t ? toArea(t.g) : null;
+  });
 }
 
 /** Fill pond holes in existing territories (used from the Review step). */
