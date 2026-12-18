@@ -109,6 +109,14 @@ export default function PosterStep({ project, update }: PageProps) {
           <input type="checkbox" checked={opt.names} onChange={(e) => set({ names: e.target.checked })} />
           <span>Locality name under each number</span>
         </label>
+        <label className="check">
+          <input type="checkbox" checked={opt.landmarks} onChange={(e) => set({ landmarks: e.target.checked })} />
+          <span>Landmarks on the borders (junctions, shops, schools)</span>
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={opt.index} onChange={(e) => set({ index: e.target.checked })} />
+          <span>Territory index: every number with its locality, beside the map</span>
+        </label>
         <h3>Extras</h3>
         <label className="check">
           <input type="checkbox" checked={opt.frame} onChange={(e) => set({ frame: e.target.checked })} />

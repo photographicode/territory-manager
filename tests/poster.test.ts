@@ -44,3 +44,51 @@ describe('territory groups', () => {
     expect(compactNumbers(['10', '11', '12', '13'])).toBe('10–13');
   });
 });
+
+import { defaultPoster, indexStrip, layout, uniqueMarks } from '../src/card/poster';
+import type { Territory } from '../src/types';
+
+describe('full map detail', () => {
+  it('keeps one landmark per name and spot', () => {
+    const marks = uniqueMarks(
+      [
+        { at: [10, 10], text: 'Temple Junction' },
+        { at: [12, 11], text: 'temple junction ' },
+        { at: [500, 10], text: 'Temple Junction' },
+        { at: [11, 10], text: 'Bus stand' },
+        { at: [0, 0], text: '  ' },
+      ],
+      40,
+    );
+    expect(marks.map((k) => k.text)).toEqual(['Temple Junction', 'Temple Junction', 'Bus stand']);
+  });
+
+  it('sizes the index strip to hold every territory', () => {
+    const bottom = indexStrip(90, 1000, 1414, 1, 40, true)!;
+    expect(bottom.cols * bottom.rows).toBeGreaterThanOrEqual(90);
+    expect(bottom.box.y + bottom.box.h).toBeLessThanOrEqual(1414 - 40);
+    const left = indexStrip(90, 1414, 1000, 1, 40, false)!;
+    expect(left.cols * left.rows).toBeGreaterThanOrEqual(90);
+    expect(indexStrip(0, 1000, 1414, 1, 40, true)).toBeUndefined();
+  });
+
+  it('fits the map beside the index, so no territory sits under it', () => {
+    const ts: Territory[] = [0, 1, 2, 3].map((i) => ({
+      id: String(i),
+      number: String(i + 1),
+      locality: `Place ${i + 1}`,
+      geometry: box(76.3 + (i % 2) * 0.01, 9.9 + Math.floor(i / 2) * 0.01),
+      buildings: 50,
+      landmarks: [{ text: 'Shared junction', at: [76.31, 9.91], box: [76.31, 9.91] }],
+    }));
+    const L = layout(ts, undefined, { ...defaultPoster(), paper: 'A3' }, 30);
+    expect(L.index?.entries.map((e) => e.number)).toEqual(['1', '2', '3', '4']);
+    expect(L.marks).toHaveLength(1);
+    const b = L.index!.box;
+    for (const sh of L.shapes)
+      for (const [x, y] of sh.path.flat()) expect(x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h).toBe(false);
+    const off = layout(ts, undefined, { ...defaultPoster(), paper: 'A3', index: false, landmarks: false }, 30);
+    expect(off.index).toBeUndefined();
+    expect(off.marks).toHaveLength(0);
+  });
+});

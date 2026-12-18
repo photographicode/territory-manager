@@ -27,6 +27,10 @@ export interface PosterOptions {
   qr: boolean;
   compass: boolean;
   scaleBar: boolean;
+  /** Each territory's border landmarks (junctions, shops) as dots with their names. */
+  landmarks: boolean;
+  /** A list of every territory number and locality name, in a strip beside the map. */
+  index: boolean;
   /** Link the QR opens, e.g. a Google My Maps map of all territories; empty = outline of the congregation. */
   link: string;
   /** Colour by group (with a group outline and a legend) instead of per territory. */
@@ -110,6 +114,8 @@ export const defaultPoster = (): PosterOptions => ({
   qr: true,
   compass: true,
   scaleBar: true,
+  landmarks: true,
+  index: true,
   link: '',
   byGroup: false,
   groups: [],
@@ -185,9 +191,49 @@ export interface Layout {
   /** Groups shown on this map, with their joined outline and legend text. */
   groups: { name: string; color: string; path: XY[][]; numbers: string }[];
   outline: XY[][];
+  /** Border landmarks in page pixels, one per spot and name. */
+  marks: { at: XY; text: string }[];
+  /** Territory index strip: its box, and the entries column by column. */
+  index?: { box: Box; cols: number; rows: number; col: number; entries: { number: string; name: string }[] };
   title: Box;
   u: number;
   place: { qr?: Box; scale?: Box; compass?: Box; legend?: Box };
+}
+
+const INDEX_ROW = 17; // page units
+const INDEX_COL = 210;
+const INDEX_HEAD = 50;
+const byNumber = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
+
+/**
+ * The index strip goes along the bottom or the left of the page, so it never covers a territory; the map is
+ * fitted into what is left. `layout` tries both sides and keeps the one that leaves the bigger map.
+ */
+export function indexStrip(n: number, W: number, H: number, u: number, m: number, bottom: boolean) {
+  if (!n) return undefined;
+  if (bottom) {
+    const cols = Math.max(1, Math.floor((W - 2 * m - 20 * u) / (INDEX_COL * u)));
+    const rows = Math.ceil(n / cols);
+    const h = (INDEX_HEAD + rows * INDEX_ROW + 14) * u;
+    return { box: { x: m, y: H - m - h, w: W - 2 * m, h }, cols, rows, col: (W - 2 * m - 20 * u) / cols };
+  }
+  const rows = Math.max(1, Math.floor((H - 2 * m - (INDEX_HEAD + 14) * u) / (INDEX_ROW * u)));
+  const cols = Math.ceil(n / rows);
+  const w = cols * INDEX_COL * u + 20 * u;
+  return { box: { x: m, y: m, w, h: H - 2 * m }, cols, rows, col: INDEX_COL * u };
+}
+
+/** One landmark per name and spot: neighbours often share a junction on their common border. */
+export function uniqueMarks(marks: { at: XY; text: string }[], near: number) {
+  const out: { at: XY; text: string }[] = [];
+  for (const k of marks) {
+    const text = k.text.trim();
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (out.some((o) => o.text.toLowerCase() === key && Math.hypot(o.at[0] - k.at[0], o.at[1] - k.at[1]) < near)) continue;
+    out.push({ at: k.at, text });
+  }
+  return out;
 }
 
 /**
@@ -208,6 +254,17 @@ export function layout(ts: Territory[], boundary: Area | undefined, opt: PosterO
   const m = 40 * u;
   const title = { w: Math.min(W - 2 * m, 620 * u), h: 150 * u, x: 0, y: m };
   title.x = W - m - title.w;
+  // The map fills the page less the index strip, on whichever side leaves the bigger map.
+  const areaBeside = (strip: ReturnType<typeof indexStrip>, bottom: boolean): Box =>
+    !strip ? { x: m, y: m, w: W - 2 * m, h: H - 2 * m } : bottom ? { x: m, y: m, w: W - 2 * m, h: strip.box.y - 2 * m } : { x: strip.box.x + strip.box.w + m, y: m, w: W - strip.box.w - 3 * m, h: H - 2 * m };
+  const sides = (opt.index ? [true, false] : []).map((bottom) => {
+    const s = indexStrip(ts.length, W, H, u, m, bottom);
+    const a = areaBeside(s, bottom);
+    return { strip: s, area: a, k: Math.min(a.w / (x1 - x0), a.h / (y1 - y0)) };
+  });
+  const best = sides.reduce<(typeof sides)[number] | undefined>((p, q) => (!p || q.k > p.k ? q : p), undefined);
+  const strip = best?.strip;
+  const area = best?.area ?? areaBeside(undefined, true);
   // The territories fill the whole page when the title box then covers none of them; otherwise the page below it.
   const fit = (box: Box) => {
     const k = Math.min(box.w / (x1 - x0), box.h / (y1 - y0));
@@ -219,11 +276,11 @@ export function layout(ts: Territory[], boundary: Area | undefined, opt: PosterO
       for (let i = 0, j = r.length - 1; i < r.length; j = i++) if (r[i][1] > y !== r[j][1] > y && x < ((r[j][0] - r[i][0]) * (y - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) odd = !odd;
       return odd;
     }, false);
-  const full = fit({ x: m, y: m, w: W - 2 * m, h: H - 2 * m });
+  const full = fit(area);
   let titleCovers = false;
   for (let i = 0; i <= 12 && !titleCovers; i++)
     for (let j = 0; j <= 6 && !titleCovers; j++) titleCovers = inMerc((title.x + (title.w * i) / 12) / full.k + full.o[0], (title.y + (title.h * j) / 6) / full.k + full.o[1]);
-  const base = titleCovers ? fit({ x: m, y: title.y + title.h + m, w: W - 2 * m, h: H - title.y - title.h - 2 * m }) : full;
+  const base = titleCovers ? fit({ x: area.x, y: title.y + title.h + m, w: area.w, h: area.y + area.h - title.y - title.h - m }) : full;
   // The user's zoom is around the middle of the page; the pan moves the map by a share of the page.
   const view = opt.view ?? { zoom: 1, x: 0, y: 0 };
   const scale = base.k * view.zoom;
@@ -249,6 +306,13 @@ export function layout(ts: Territory[], boundary: Area | undefined, opt: PosterO
         return [{ name: g.name.trim() || `Group ${gi + 1}`, color: g.color, path: outerRings(joined).map((r) => r.map(px)), numbers: compactNumbers(members.map((t) => t.number)) }];
       })
     : [];
+  const marks = opt.landmarks
+    ? uniqueMarks(
+        ts.flatMap((t) => (t.landmarks ?? []).map((k) => ({ at: px(k.at), text: k.text }))).filter(({ at: [x, y] }) => x >= area.x && y >= area.y && x <= area.x + area.w && y <= area.y + area.h),
+        40 * u,
+      )
+    : [];
+  const index = strip && { ...strip, entries: [...ts].sort((p, q) => byNumber(p.number, q.number)).map((t) => ({ number: t.number, name: t.locality.trim() })) };
   // Outer edge only: a boundary merged from the territories keeps hairline holes where edges almost meet, and a thick
   // stroke round each hole draws doubled lines and blobs between territories.
   const outline = boundary ? outerRings(boundary).map((r) => r.map(px)) : [];
@@ -276,12 +340,17 @@ export function layout(ts: Territory[], boundary: Area | undefined, opt: PosterO
   const place: Layout['place'] = {};
   for (const [key, w, h] of items) {
     if (!free.length) break;
-    const at = (c: string): Box => ({ x: c === 'br' || c === 'tr' ? W - m - w : m, y: c === 'tl' ? m : c === 'tr' ? title.y + title.h + m : H - m - h, w, h });
+    const at = (c: string): Box => ({
+      x: c === 'br' || c === 'tr' ? area.x + area.w - w : area.x,
+      y: c === 'tl' ? area.y : c === 'tr' ? title.y + title.h + m : area.y + area.h - h,
+      w,
+      h,
+    });
     const best = free.map((c) => ({ c, n: cover(at(c)) })).reduce((a, b) => (b.n < a.n ? b : a));
     free.splice(free.indexOf(best.c), 1);
     place[key] = at(best.c);
   }
-  return { W, H, scale, origin, zoom, ratio, shapes, groups, outline, title, u, place };
+  return { W, H, scale, origin, zoom, ratio, shapes, groups, outline, marks, index, title, u, place };
 }
 
 const tracePath = (ctx: CanvasRenderingContext2D, path: XY[][]) => {
@@ -331,6 +400,7 @@ function drawOverlay(ctx: CanvasRenderingContext2D, L: Layout, opt: PosterOption
   const size = 22 * u * opt.numberScale;
   const nameSize = size * 0.42;
   const ring = Math.max(1 * u, size * 0.07);
+  drawMarks(ctx, L, badgeBoxes(ctx, L, opt, size, nameSize, ring));
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const sh of L.shapes) {
@@ -363,6 +433,8 @@ function drawOverlay(ctx: CanvasRenderingContext2D, L: Layout, opt: PosterOption
     ctx.fillStyle = '#111';
     ctx.fillText(sh.number, x, y + size * 0.05);
   }
+
+  if (L.index) drawIndex(ctx, L.index, u);
 
   if (opt.frame) {
     ctx.strokeStyle = '#111';
@@ -516,6 +588,104 @@ function drawOverlay(ctx: CanvasRenderingContext2D, L: Layout, opt: PosterOption
     ctx.textBaseline = 'alphabetic';
     ctx.fillText(nice >= 1000 ? `${nice / 1000} km` : `${nice} m`, x + w / 2, y - 10 * u);
   }
+}
+
+/** Where each number badge (and its name tab) sits, so landmark names keep clear of them. */
+function badgeBoxes(ctx: CanvasRenderingContext2D, L: Layout, opt: PosterOptions, size: number, nameSize: number, ring: number): Box[] {
+  return L.shapes.map((sh) => {
+    const [x, y] = sh.label;
+    ctx.font = `700 ${size}px ${TEXT_FONT}`;
+    const r = Math.max(size * 0.85, ctx.measureText(sh.number).width / 2 + size * 0.35) + ring;
+    let w = 2 * r;
+    let h = 2 * r;
+    if (opt.names && sh.name) {
+      ctx.font = `600 ${nameSize}px ${TEXT_FONT}`;
+      w = Math.max(w, ctx.measureText(sh.name).width + nameSize * 1.3);
+      h += nameSize * 1.7;
+    }
+    return { x: x - w / 2, y: y - r, w, h };
+  });
+}
+
+const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/**
+ * Border landmarks: a small dark dot on the spot and its name on a white halo. The name takes the first side
+ * (right, left, above, below) that is clear of the numbers and of other names; with no clear side only the dot shows.
+ */
+function drawMarks(ctx: CanvasRenderingContext2D, L: Layout, taken: Box[]) {
+  const { u } = L;
+  const font = 10 * u;
+  const maxW = 190 * u;
+  const used = [...taken];
+  ctx.font = `600 ${font}px ${TEXT_FONT}`;
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  for (const { at, text } of L.marks) {
+    const [x, y] = at;
+    ctx.beginPath();
+    ctx.arc(x, y, 3.4 * u, 0, 2 * Math.PI);
+    ctx.fillStyle = BADGE_RING;
+    ctx.fill();
+    ctx.lineWidth = 1.4 * u;
+    ctx.strokeStyle = '#fff';
+    ctx.stroke();
+    const w = Math.min(maxW, ctx.measureText(text).width);
+    const h = font * 1.3;
+    const gap = 6 * u;
+    const spots: [Box, CanvasTextAlign, number, number][] = [
+      [{ x: x + gap, y: y - h / 2, w, h }, 'left', x + gap, y],
+      [{ x: x - gap - w, y: y - h / 2, w, h }, 'right', x - gap, y],
+      [{ x: x - w / 2, y: y - gap - h, w, h }, 'center', x, y - gap - h / 2],
+      [{ x: x - w / 2, y: y + gap, w, h }, 'center', x, y + gap + h / 2],
+    ];
+    const spot = spots.find(([b]) => b.x >= 0 && b.y >= 0 && b.x + b.w <= L.W && b.y + b.h <= L.H && !used.some((t) => overlaps(t, b)));
+    if (!spot) continue;
+    const [b, align, tx, ty] = spot;
+    used.push(b);
+    ctx.textAlign = align;
+    ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+    ctx.lineWidth = 3.2 * u;
+    ctx.strokeText(text, tx, ty, maxW);
+    ctx.fillStyle = '#1b1b1b';
+    ctx.fillText(text, tx, ty, maxW);
+  }
+}
+
+/** The territory index: every number with its locality name, column by column, in the strip beside the map. */
+function drawIndex(ctx: CanvasRenderingContext2D, ix: NonNullable<Layout['index']>, u: number) {
+  const { box: b } = ix;
+  ctx.fillStyle = 'rgba(255,255,255,0.97)';
+  ctx.fillRect(b.x, b.y, b.w, b.h);
+  ctx.strokeStyle = '#111';
+  ctx.lineWidth = 1.5 * u;
+  ctx.strokeRect(b.x, b.y, b.w, b.h);
+  ctx.fillStyle = RIBBON;
+  ctx.fillRect(b.x, b.y, b.w, 40 * u);
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.font = `800 ${18 * u}px ${TEXT_FONT}`;
+  ctx.fillText('TERRITORY INDEX', b.x + 16 * u, b.y + 21 * u);
+  const numW = 44 * u;
+  ix.entries.forEach((e, i) => {
+    const c = Math.floor(i / ix.rows);
+    const r = i % ix.rows;
+    const x = b.x + 10 * u + c * ix.col;
+    const y = b.y + (INDEX_HEAD + r * INDEX_ROW + INDEX_ROW / 2) * u;
+    if (r % 2 === 0) {
+      ctx.fillStyle = '#eef3f6';
+      ctx.fillRect(x, y - (INDEX_ROW / 2) * u, ix.col - 6 * u, INDEX_ROW * u);
+    }
+    ctx.fillStyle = '#111';
+    ctx.font = `800 ${11.5 * u}px ${TEXT_FONT}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(e.number, x + numW - 8 * u, y, numW - 10 * u);
+    ctx.textAlign = 'left';
+    ctx.font = `600 ${11 * u}px ${TEXT_FONT}`;
+    ctx.fillStyle = '#333';
+    ctx.fillText(e.name, x + numW, y, ix.col - numW - 12 * u);
+  });
 }
 
 /** Link opened by the poster's QR code. */
