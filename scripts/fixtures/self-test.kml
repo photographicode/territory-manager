@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Self-test boundary for the automatic cards (auto-draft.yml, self_test): a small square of a city centre, no congregation. -->
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>Self-test area</name><Polygon><outerBoundaryIs><LinearRing>
+<coordinates>76.2790,9.9680 76.2850,9.9680 76.2850,9.9740 76.2790,9.9740 76.2790,9.9680</coordinates>
+</LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>
