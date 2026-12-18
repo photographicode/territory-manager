@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changed, fingerprint } from '../src/autoPush';
+import { changed, fingerprint, goneNumbers } from '../src/autoPush';
 import { defaultSettings, type Project, type Territory } from '../src/types';
 
 const t = (number: string, locality = 'Hill'): Territory =>
@@ -23,5 +23,13 @@ describe('auto-push', () => {
     expect(changed(edited, { key: p.settings.pushKey!, fps }).map((x) => x.number)).toEqual(['1']);
     expect(changed(p, { key: 'other', fps }).length).toBe(2); // a new key pushes everything
     expect(changed(p, undefined).length).toBe(2);
+  });
+});
+
+describe('goneNumbers', () => {
+  it('lists only numbers pushed before that the project no longer has', () => {
+    const p = { territories: [{ number: '1' }, { number: '3' }] } as never;
+    expect(goneNumbers(p, { '1': 'a', '2': 'b', '3': 'c', '32': 'd' })).toEqual(['2', '32']);
+    expect(goneNumbers(p, {})).toEqual([]);
   });
 });
