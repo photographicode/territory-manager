@@ -52,6 +52,7 @@ export default function AutoPush({ project }: { project: Project }) {
   const [waiting, setWaiting] = useState(0);
   const [note, setNote] = useState('');
   const [stopped, setStopped] = useState('');
+  const [gone, setGone] = useState<string[]>([]);
   const busy = useRef(false);
   const latest = useRef(project);
   latest.current = project;
@@ -79,17 +80,9 @@ export default function AutoPush({ project }: { project: Project }) {
         fps[t.number] = fingerprint(t, p.settings);
         await set(PUSHED, { key: p.settings.pushKey, fps });
       }
-      // Cards pushed before that the project no longer has (joined into another, deleted) leave the workspace too.
-      const gone = goneNumbers(p, fps);
-      let removed = '';
-      if (gone.length) {
-        const r = (await rpc('tm_push_remove', { p_key: p.settings.pushKey, p_numbers: gone })) as { removed: string[]; kept: string[] };
-        for (const n of gone) delete fps[n];
-        await set(PUSHED, { key: p.settings.pushKey, fps });
-        removed = `${r.removed.length ? ` Removed ${r.removed.join(', ')}.` : ''}${r.kept.length ? ` Kept ${r.kept.join(', ')}: already assigned, remove in the workspace.` : ''}`;
-      }
       setWaiting(0);
-      setNote((todo.length ? `${todo.length} card${todo.length === 1 ? '' : 's'} pushed at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : 'Up to date.') + removed);
+      setNote(todo.length ? `${todo.length} card${todo.length === 1 ? '' : 's'} pushed at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : 'Up to date.');
+      setGone(goneNumbers(p, fps));
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
       if (/no longer valid/.test(m)) setStopped(m);
@@ -99,11 +92,36 @@ export default function AutoPush({ project }: { project: Project }) {
     }
   }, []);
 
+  // Cards pushed before that the project no longer has (joined into another, deleted): removed only when the owner asks.
+  const remove = useCallback(async () => {
+    const p = latest.current;
+    if (busy.current || !p.settings.pushKey || !gone.length) return;
+    if (!window.confirm(`Remove card${gone.length === 1 ? '' : 's'} ${gone.join(', ')} from the workspace? Their comments go too. This cannot be undone.`)) return;
+    busy.current = true;
+    try {
+      const r = (await rpc('tm_push_remove', { p_key: p.settings.pushKey, p_numbers: gone })) as { removed: string[]; kept: string[] };
+      const pushed = await get<Pushed>(PUSHED);
+      const fps = pushed?.key === p.settings.pushKey ? { ...pushed.fps } : {};
+      for (const n of r.removed) delete fps[n];
+      await set(PUSHED, { key: p.settings.pushKey, fps });
+      setGone(r.kept);
+      setNote(`${r.removed.length ? `Removed ${r.removed.join(', ')}.` : ''}${r.kept.length ? ` Kept ${r.kept.join(', ')}: already given out, remove them in the workspace.` : ''}`.trim());
+    } catch (e) {
+      setNote(`Remove failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      busy.current = false;
+    }
+  }, [gone]);
+
   // A few minutes after the last change, push what changed (and once on opening, for changes made while it was closed).
   useEffect(() => {
     if (!key || stopped) return;
     let alive = true;
-    void get<Pushed>(PUSHED).then((pushed) => alive && setWaiting(changed(project, pushed).length));
+    void get<Pushed>(PUSHED).then((pushed) => {
+      if (!alive) return;
+      setWaiting(changed(project, pushed).length);
+      setGone(pushed?.key === key ? goneNumbers(project, pushed.fps) : []);
+    });
     const t = setTimeout(() => void push(), PUSH_DELAY_MS);
     return () => {
       alive = false;
@@ -127,6 +145,16 @@ export default function AutoPush({ project }: { project: Project }) {
             <button className="btn" onClick={() => void push()}>
               Push now
             </button>
+          )}
+          {gone.length > 0 && (
+            <>
+              <p>
+                Not in this project any more: {gone.join(', ')}. They stay in the workspace until you remove them.
+              </p>
+              <button className="btn" onClick={() => void remove()}>
+                Remove {gone.length} card{gone.length === 1 ? '' : 's'}…
+              </button>
+            </>
           )}
         </>
       )}
