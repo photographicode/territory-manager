@@ -102,7 +102,8 @@ export default function AutoPush({ project }: { project: Project }) {
       const r = (await rpc('tm_push_remove', { p_key: p.settings.pushKey, p_numbers: gone })) as { removed: string[]; kept: string[] };
       const pushed = await get<Pushed>(PUSHED);
       const fps = pushed?.key === p.settings.pushKey ? { ...pushed.fps } : {};
-      for (const n of r.removed) delete fps[n];
+      // A number the server neither removed nor kept is already gone from the workspace: forget it too.
+      for (const n of gone) if (!r.kept.includes(n)) delete fps[n];
       await set(PUSHED, { key: p.settings.pushKey, fps });
       setGone(r.kept);
       setNote(`${r.removed.length ? `Removed ${r.removed.join(', ')}.` : ''}${r.kept.length ? ` Kept ${r.kept.join(', ')}: already given out, remove them in the workspace.` : ''}`.trim());
