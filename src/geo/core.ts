@@ -492,6 +492,95 @@ function squareOff(ps: Piece[], roads: G[], main: G[], index: BuildingIndex, min
  * A pond split between territories goes whole to the one holding most of it (owner, 2026-12-17: "include ponds
  * in that territory"), when neither comes out more ragged. Lakes over POND_MAX_M2 stay as the roads split them.
  */
+/**
+ * Owner review, Yelahanka 2026-12-17/18: hand out what a person would never draw: a tail or a strip
+ * (a part under `width` metres across and at least 1,000 m2, such as the median of a highway or the shore
+ * between a road and a lake) and a crumb left over from cutting (a stray part under 300 m2).
+ * A tail goes to the neighbour sharing most border with it; a strip between two neighbours (a median)
+ * is shared out in 25 m cells to whichever is nearest. A move is kept only when the territory's shape
+ * gets better and no neighbour's gets markedly worse, so territories already the right shape stay as they are.
+ */
+export function handOutTails(ps: Piece[], index: BuildingIndex, width = 70, only?: Set<Piece>): Piece[] {
+  const out = ps.map((p) => ({ ...p }));
+  if (!out.length) return out;
+  const m = 111320 * Math.cos((out[0].g.getInteriorPoint().getY() * Math.PI) / 180);
+  const r = width / 2 / m;
+  const touching = (g: G, t: number) => out.map((p, j) => ({ p, j })).filter(({ p, j }) => j !== t && p.g.getEnvelopeInternal().intersects(g.getEnvelopeInternal()) && p.g.distance(g) < 1 / m);
+  const shared = (a: G, b: G) => {
+    try {
+      return a.getBoundary().intersection(b.buffer(1 / m)).getLength();
+    } catch {
+      return 0;
+    }
+  };
+  const safeUnion = (gs: G[]) => {
+    try {
+      return clean(union(gs));
+    } catch {
+      return clean(union(gs.map((g) => g.buffer(1e-9))));
+    }
+  };
+  for (let t = 0; t < out.length; t++) {
+    if (only && !only.has(ps[t])) continue;
+    const g = out[t].g;
+    let core: G;
+    try {
+      core = clean(g.buffer(-r).buffer(r * 1.02));
+    } catch {
+      continue;
+    }
+    const big = polygonsOf(core).sort((a, b) => b.getArea() - a.getArea())[0];
+    if (!big) continue;
+    let tails: G[];
+    try {
+      tails = polygonsOf(clean(g.difference(clean(g.intersection(big))))).filter((x) => x.getArea() * m * m >= 1000 && x.getArea() < g.getArea() * 0.3);
+    } catch {
+      continue;
+    }
+    for (const tail of tails) {
+      const nbs = touching(tail, t).map((x) => ({ ...x, l: shared(tail, x.p.g) })).filter((x) => x.l > 0).sort((a, b) => b.l - a.l);
+      if (!nbs.length) continue;
+      // A strip with neighbours along both sides (a median) is shared out by nearness; a tail goes whole.
+      const gain = new Map<number, G[]>();
+      if (nbs.length > 1 && nbs[1].l > nbs[0].l * 0.3) {
+        const e = tail.getEnvelopeInternal();
+        const step = 25 / m;
+        for (let x = e.getMinX(); x < e.getMaxX(); x += step)
+          for (let y = e.getMinY(); y < e.getMaxY(); y += step) {
+            let c: G;
+            try {
+              c = tail.intersection(factory.toGeometry(new Envelope(x, x + step, y, y + step))).buffer(0);
+            } catch {
+              continue;
+            }
+            if (c.isEmpty() || !c.getArea()) continue;
+            const pt = c.getInteriorPoint();
+            const near = nbs.map((n) => ({ j: n.j, d: n.p.g.distance(pt) })).sort((a, b) => a.d - b.d)[0];
+            gain.set(near.j, [...(gain.get(near.j) ?? []), c]);
+          }
+      } else gain.set(nbs[0].j, [tail]);
+      const rest = clean(out[t].g.difference(tail.buffer(1e-9)));
+      const grown = [...gain].map(([j, cs]) => ({ j, g: safeUnion([out[j].g, ...cs]) }));
+      const better = shapeScore(rest) > shapeScore(out[t].g) && grown.every(({ j, g: ng }) => shapeScore(ng) >= shapeScore(out[j].g) - 0.1);
+      if (!better || polygonsOf(rest).length !== 1) continue;
+      out[t] = { ...out[t], g: rest, n: index.count(rest) };
+      for (const { j, g: ng } of grown) out[j] = { ...out[j], g: ng, n: index.count(ng) };
+    }
+  }
+  // Crumbs: stray parts under 300 m2 go to the territory they touch.
+  for (let t = 0; t < out.length; t++) {
+    const parts = polygonsOf(out[t].g).sort((a, b) => b.getArea() - a.getArea());
+    for (const s of parts.slice(1)) {
+      if (s.getArea() * m * m >= 300) continue;
+      const nb = touching(s, t).sort((a, b) => shared(s, b.p.g) - shared(s, a.p.g))[0];
+      out[t] = { ...out[t], g: clean(out[t].g.difference(s.buffer(1e-9))) };
+      if (nb) out[nb.j] = { ...out[nb.j], g: safeUnion([out[nb.j].g, s]) };
+    }
+    out[t].n = index.count(out[t].g);
+  }
+  return out;
+}
+
 function gatherPonds(ps: Piece[], water: Area[]): Piece[] {
   const out = ps.map((p) => ({ ...p }));
   if (!out.length) return out;
@@ -1769,6 +1858,7 @@ export function splitStages(boundary: Area, osm: OsmData, opt: SplitOptions): Sp
       ? [{ name: 'Squaring off along the roads', weight: 2, run: (ps: Piece[], beat: Beat) => squareOff(ps, allRoads, [...byLevel[0], ...byLevel[1]], index, opt.min, opt.max, beat, undefined, [...byLevel[0], ...byLevel[1], ...byLevel[2]]) }]
       : []),
     ...(keepWater ? [{ name: 'Keeping each pond in one territory', weight: 1, run: (ps: Piece[]) => gatherPonds(ps, osm.water) }] : []),
+    ...(roadsOnly && opt.evenBy !== 'area' ? [{ name: 'Handing out tails and crumbs', weight: 1, run: (ps: Piece[]) => noWorse(ps, handOutTails(ps, index)) }] : []),
     // Last: no spikes or slits, lines that run into or out of a territory and stop.
     { name: 'Tidying borders', weight: 1, run: (ps) => ps.map((p) => ({ ...p, g: toJsts(despike(toArea(p.g))) })) },
   ];
@@ -2099,7 +2189,8 @@ export function squareOffAreas(areas: Area[], osm: OsmData, opt: Pick<SplitOptio
   for (const t of tagged) t.n = index.count(t.g);
   const streets = osm.lines.filter((l) => l.level <= 2 && opt.levels[l.level] && l.coords.length > 1).map(line);
   const squared = squareOff(tagged, roads, main, index, opt.min, opt.max, beat, focus && new Set(focus.map((k) => tagged[k])), streets) as typeof tagged;
-  const done = gatherPonds(squared, osm.water) as typeof tagged;
+  const ponds = gatherPonds(squared, osm.water) as typeof tagged;
+  const done = handOutTails(ponds, index, 70, focus && new Set(focus.map((k) => ponds.find((x) => x.k === k)).filter(Boolean) as typeof tagged)) as typeof tagged;
   // Each area comes back in its place; one absorbed whole by a neighbour comes back as null.
   return areas.map((_, k) => {
     const t = done.find((x) => x.k === k);
