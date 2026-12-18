@@ -99,6 +99,14 @@ async function makeCards(id: string, project: Project): Promise<string> {
   return `Cards: ${n} made automatically, with landmarks on the borders. They wait for your check in the workspace.`;
 }
 
+// A card that never finishes (map tiles that never load) must not hold the job: the draft is still saved and emailed.
+const CARD_MS = 120_000;
+const timed = <T>(work: Promise<T>, ms: number, why: string) =>
+  new Promise<T>((done, fail) => {
+    const timer = setTimeout(() => fail(new Error(why)), ms);
+    work.then(done, fail).finally(() => clearTimeout(timer));
+  });
+
 /** Serves the built app (npm run build first), opens /?auto-cards headless and hands each drawn card to `onCard`. */
 async function drawAll(project: Project, onCard: (c: DrawnCard) => Promise<void>) {
   const [{ chromium }, { preview }] = await Promise.all([import('playwright'), import('vite')]);
@@ -110,7 +118,7 @@ async function drawAll(project: Project, onCard: (c: DrawnCard) => Promise<void>
     await page.goto(`${server.resolvedUrls?.local[0] ?? 'http://localhost:4173/'}?auto-cards`);
     await page.waitForFunction(() => 'tmDrawCard' in window, null, { timeout: 60_000 });
     for (const [i, t] of project.territories.entries()) {
-      const c = await page.evaluate(([t, s]) => (window as unknown as { tmDrawCard: typeof drawCard }).tmDrawCard(t, s), [t, project.settings] as const);
+      const c = await timed(page.evaluate(([t, s]) => (window as unknown as { tmDrawCard: typeof drawCard }).tmDrawCard(t, s), [t, project.settings] as const), CARD_MS, `card ${t.number} was not drawn within ${CARD_MS / 1000} seconds`);
       await onCard(c);
       if ((i + 1) % 10 === 0) console.log(`cards: ${i + 1} of ${project.territories.length}`);
     }

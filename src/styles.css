@@ -77,6 +77,8 @@ code { font-size: 0.9em; }
 .side-nav button.on::before { content: ''; position: absolute; left: -14px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: #6d8cff; }
 .side-label { display: flex; justify-content: space-between; margin: 14px 10px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--side-dim); }
 .side-label span { letter-spacing: 0; color: #9fb2ff; }
+.hint .comment { display: block; width: 100%; text-align: left; white-space: normal; }
+.side-stage { margin: 10px 10px 2px; font-size: 11px; font-weight: 600; color: var(--side-dim); }
 .side-progress { height: 4px; margin: 0 10px 8px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
 .side-progress div { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #2f5bea, #7a5cff); transition: width 0.4s ease; }
 .step-dot { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; font-size: 12px; font-weight: 800; border: 1.5px solid rgba(255, 255, 255, 0.2); color: var(--side-dim); }
@@ -88,7 +90,7 @@ code { font-size: 0.9em; }
 @media (max-width: 900px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .side { flex-direction: row; align-items: center; padding: 10px 12px; gap: 12px; overflow-x: auto; overflow-y: hidden; }
-  .side-brand small, .side-label, .side-progress, .step-text small { display: none; }
+  .side-brand small, .side-label, .side-stage, .side-progress, .step-text small { display: none; }
   .side-nav { flex-direction: row; gap: 4px; }
   .side-nav button { width: auto; white-space: nowrap; padding: 8px 10px; }
   .side-nav button.on::before { display: none; }

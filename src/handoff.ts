@@ -1,5 +1,7 @@
 // Receives a boundary file from the territory dashboard (territory.congregationassistant.com), which opens this
 // page and waits for "ready". Only the window that opened this page, on an allowed origin, can send a file.
+import type { Area } from './types';
+
 export const READY = 'tm-generator-ready';
 export const IMPORT = 'tm-import';
 export const NAMES = 'tm-names';
@@ -67,11 +69,57 @@ export function parseLinks(e: Pick<MessageEvent, 'origin' | 'data'>): { number: 
   );
 }
 
+export const OPEN = 'tm-workspace';
+export interface OpenedTerritory {
+  number: string;
+  name: string;
+  mapUrl: string;
+  boundary: Area;
+  points: { name: string; lng: number; lat: number }[];
+  comment: string;
+  ok: boolean;
+}
+/** A workspace's cards, sent by the territory site's "Edit in generator" with a fresh push key. */
+export interface OpenedWorkspace {
+  workspace: string;
+  name: string;
+  request?: string;
+  state: string;
+  key: string;
+  territories: OpenedTerritory[];
+}
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+const ringOk = (r: unknown) => Array.isArray(r) && r.length >= 4 && r.length <= 100_000 && r.every((c) => Array.isArray(c) && finite(c[0]) && finite(c[1]));
+const areaOk = (g: { type?: unknown; coordinates?: unknown } | null | undefined): g is Area =>
+  !!g && Array.isArray(g.coordinates) && (g.type === 'Polygon' ? g.coordinates.every(ringOk) : g.type === 'MultiPolygon' && g.coordinates.every((p) => Array.isArray(p) && p.every(ringOk)));
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+/** Parses an opened workspace, or null when it is not one we accept. Territories that cannot be read are left out. */
+export function parseWorkspace(e: Pick<MessageEvent, 'origin' | 'data'>): OpenedWorkspace | null {
+  if (!trusted(e.origin)) return null;
+  const d = e.data as { type?: unknown; workspace?: unknown; name?: unknown; request?: unknown; state?: unknown; key?: unknown; territories?: unknown } | null;
+  if (!d || d.type !== OPEN || typeof d.workspace !== 'string' || !UUID.test(d.workspace) || typeof d.key !== 'string' || !/^[0-9a-f]{64}$/.test(d.key)) return null;
+  if (!Array.isArray(d.territories) || d.territories.length > 1000) return null;
+  const territories = d.territories.flatMap((t: { number?: unknown; name?: unknown; mapUrl?: unknown; boundary?: unknown; points?: unknown; comment?: unknown; ok?: unknown }) => {
+    const number = str(t?.number, 20);
+    if (!number || !areaOk(t.boundary as Area)) return [];
+    const points = (Array.isArray(t.points) ? t.points : [])
+      .slice(0, 30)
+      .filter((p: { lng?: unknown; lat?: unknown; name?: unknown }) => finite(p?.lng) && finite(p?.lat) && str(p.name, 80))
+      .map((p: { name: string; lng: number; lat: number }) => ({ name: str(p.name, 80), lng: p.lng, lat: p.lat }));
+    const mapUrl = str(t.mapUrl, 2000);
+    return [{ number, name: str(t.name, 150), mapUrl: /^https:\/\/\S+$/.test(mapUrl) ? mapUrl : '', boundary: t.boundary as Area, points, comment: str(t.comment, 2000), ok: t.ok === true }];
+  });
+  const request = typeof d.request === 'string' && UUID.test(d.request) ? d.request : undefined;
+  return { workspace: d.workspace, name: str(d.name, 150), request, state: str(d.state, 20), key: d.key, territories };
+}
+
 /** Tells the opener this page is ready and calls `onFile` for each accepted file. Returns a cleanup function. */
 export function listenForHandoff(
   onFile: (i: Incoming) => void,
   onNames?: (n: NamedTerritory[]) => void,
   onLinks?: (l: { number: string; mapUrl: string }[]) => void,
+  onWorkspace?: (w: OpenedWorkspace) => void,
 ): () => void {
   const opener = window.opener as Window | null;
   if (!opener) return () => undefined;
@@ -83,6 +131,8 @@ export function listenForHandoff(
     if (names && onNames) onNames(names);
     const links = parseLinks(e);
     if (links && onLinks) onLinks(links);
+    const opened = parseWorkspace(e);
+    if (opened && onWorkspace) onWorkspace(opened);
   };
   addEventListener('message', listener);
   // The ready message carries nothing, so any opener origin may receive it; the reply is checked above.

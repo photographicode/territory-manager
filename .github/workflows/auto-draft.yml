@@ -63,6 +63,13 @@ jobs:
         run: |
           cp scripts/fixtures/self-test.kml "$RUNNER_TEMP/self-test.kml"
           CARDS_DIR="$RUNNER_TEMP/cards" npx tsx scripts/auto-draft.ts --file "$RUNNER_TEMP/self-test.kml"
-          n=$(ls "$RUNNER_TEMP/cards" | wc -l); echo "self-test cards drawn: $n"; [ "$n" -gt 0 ]
+          n=$(ls "$RUNNER_TEMP/cards" | wc -l); echo "self-test cards drawn: $n"; ls -l "$RUNNER_TEMP/cards" | head -5; [ "$n" -gt 0 ]
+      # The test area is a public city square, so its cards can be kept to look at.
+      - if: steps.queue.outputs.work == 'yes' && env.SELF_TEST == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: self-test-cards
+          path: ${{ runner.temp }}/cards
+          retention-days: 3
       - if: steps.queue.outputs.work == 'yes' && env.SELF_TEST != 'yes'
         run: npx tsx scripts/auto-draft.ts "${REQUEST_ID:---queue}"

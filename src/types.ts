@@ -19,6 +19,8 @@ export interface Territory {
   reservation?: Reservation;
   /** Named junctions or landmarks printed in boxes on the card map (at most MAX_LANDMARKS). */
   landmarks?: Landmark[];
+  /** The comment from the workspace check (owner or congregation) and whether the card was marked right; not on the card. */
+  review?: { comment: string; ok: boolean };
 }
 
 export interface Landmark {
@@ -75,6 +77,8 @@ export interface Settings {
   namingToken?: string;
   /** Push key of the workspace this project was last saved into; changed cards are pushed there by themselves. */
   pushKey?: string;
+  /** The workspace this project was opened from (territory site → workspace → Edit in generator). */
+  workspaceId?: string;
   /** Split into a set number of territories, or by houses per territory. */
   sizeMode: 'count' | 'houses';
   /** Wanted number of territories; 0 until chosen. */

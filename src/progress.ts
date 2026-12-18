@@ -4,14 +4,15 @@ import type { Project, Stage } from './types';
 export type StepId = 'boundary' | 'split' | 'review' | 'cards' | 'links' | 'print' | 'poster';
 export type StepState = 'done' | 'next' | 'todo';
 
-export const STEPS: { id: StepId; label: string; hint: string; guide: string }[] = [
-  { id: 'boundary', label: 'Boundary', hint: 'Import the congregation outline', guide: 'Choose the KML or KMZ file of the whole congregation area, then use it as the boundary.' },
-  { id: 'split', label: 'Split', hint: 'Divide it into territories', guide: 'Download roads and buildings, choose how many territories or houses each, then split.' },
-  { id: 'review', label: 'Review', hint: 'Check, merge and number', guide: 'Merge, cut or adjust territories until each is right, renumber, then press Finish review.' },
-  { id: 'cards', label: 'Cards', hint: 'Names and landmarks', guide: 'Give every territory its locality name and add landmark boxes where they help.' },
-  { id: 'links', label: 'QR links', hint: 'Google My Maps links', guide: 'Once names and borders are final, give each card a Google My Maps link; its QR code then opens that map.' },
-  { id: 'print', label: 'Print', hint: 'Territory card PDFs', guide: 'Set the card text and download the PDF of all cards.' },
-  { id: 'poster', label: 'Full map', hint: 'Wall map, up to 2A0', guide: 'Choose colours, groups and paper size, then download the wall map PDF.' },
+// Three stages, as in the approved layout: Draw (boundary and split), Check (fix, name, landmarks), Publish (links, print, map).
+export const STEPS: { id: StepId; stage: 'Draw' | 'Check' | 'Publish'; label: string; hint: string; guide: string }[] = [
+  { id: 'boundary', stage: 'Draw', label: 'Boundary', hint: 'Import the congregation outline', guide: 'Choose the KML or KMZ file of the whole congregation area, then use it as the boundary.' },
+  { id: 'split', stage: 'Draw', label: 'Split', hint: 'Divide it into territories', guide: 'Download roads and buildings, choose how many territories or houses each, then split.' },
+  { id: 'review', stage: 'Check', label: 'Review', hint: 'Check, merge and number', guide: 'Merge, cut or adjust territories until each is right, renumber, then press Finish review.' },
+  { id: 'cards', stage: 'Check', label: 'Cards', hint: 'Names and landmarks', guide: 'Give every territory its locality name and add landmark boxes where they help.' },
+  { id: 'links', stage: 'Publish', label: 'QR links', hint: 'Google My Maps links', guide: 'Once names and borders are final, give each card a Google My Maps link; its QR code then opens that map.' },
+  { id: 'print', stage: 'Publish', label: 'Print', hint: 'Territory card PDFs', guide: 'Set the card text and download the PDF of all cards.' },
+  { id: 'poster', stage: 'Publish', label: 'Full map', hint: 'Wall map, up to 2A0', guide: 'Choose colours, groups and paper size, then download the wall map PDF.' },
 ];
 
 /** Whether a step's work is finished. Printing has no lasting trace, so it counts as done once the cards are ready. */
