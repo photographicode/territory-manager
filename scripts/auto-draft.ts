@@ -3,12 +3,17 @@
 //   npx tsx scripts/auto-draft.ts <request-id>          (needs SUPABASE_URL, SUPABASE_ANON_KEY, TM_AUTO_SECRET)
 //   npx tsx scripts/auto-draft.ts --queue               (every queued request; the workflow runs this every 15 minutes)
 //   npx tsx scripts/auto-draft.ts --file boundary.kml   (writes boundary.draft.kml and boundary.draft.txt; uses
-//                                                         boundary.osm.json as map data when it exists)
+//                                                         boundary.osm.json as map data when it exists; with
+//                                                         CARDS_DIR=folder also draws every card there, sends nothing)
+// The cards are drawn by the built app (npm run build) in a headless browser (Playwright's Chromium, or PW_CHANNEL=chrome).
 // This repository is public, so the job log shows counts only, never names or places.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { DOMParser } from '@xmldom/xmldom';
 import { readKml, territoriesKml } from '../src/geo/kml';
-import type { OsmData } from '../src/types';
+import type { OsmData, Project } from '../src/types';
+import type { DrawnCard, drawCard } from '../src/autoCards';
+import { autoLandmarks } from '../src/geo/landmarks';
 import { fetchOsm } from '../src/geo/osm';
 import { boundaryOf, draftProject, summaryText, wishOf } from '../src/auto/draft';
 import { union, toJsts, clean } from '../src/geo/core';
@@ -45,25 +50,74 @@ async function draft(file: File, congregation: string, details = '', cache?: str
   const osm: OsmData = cached ? JSON.parse(readFileSync(cache, 'utf8')) : await osmFor(bbox);
   if (cache && !cached) writeFileSync(cache, JSON.stringify(osm));
   console.log(`map data: ${osm.lines.length} lines, ${osm.buildings.length} buildings`);
-  const { project, summary } = draftProject(boundary, osm, congregation, { ...wishOf(details), shapes });
+  const drafted = draftProject(boundary, osm, congregation, { ...wishOf(details), shapes });
+  const { summary } = drafted;
+  // Landmarks on each border, as "Find landmarks on the borders" in the generator would pick them.
+  const project: Project = { ...drafted.project, territories: drafted.project.territories.map((t) => ({ ...t, landmarks: osm.pois ? autoLandmarks(t.geometry, osm) : [] })) };
   console.log(`draft: ${summary.territories} territories${summary.kept ? ' (kept as drawn)' : summary.asked ? ` (asked ${summary.asked})` : ''}, ${summary.merges.length} merge ideas, ${summary.warnings.length} notes`);
-  return { kml: territoriesKml(`${congregation || 'Congregation'} (automatic draft)`, project.territories), text: summaryText(congregation || 'this congregation', summary) };
+  return { project, kml: territoriesKml(`${congregation || 'Congregation'} (automatic draft)`, project.territories), text: summaryText(congregation || 'this congregation', summary) };
 }
 
-async function rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
+/** A Supabase function call; `secret` adds the draft job's secret, which the card pushes do not take. */
+async function call<T>(name: string, args: Record<string, unknown>, secret = true): Promise<T> {
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_ANON_KEY;
-  const secret = process.env.TM_AUTO_SECRET;
-  if (!url || !key || !secret) throw new Error('SUPABASE_URL, SUPABASE_ANON_KEY and TM_AUTO_SECRET must be set');
+  const auto = process.env.TM_AUTO_SECRET;
+  if (!url || !key || !auto) throw new Error('SUPABASE_URL, SUPABASE_ANON_KEY and TM_AUTO_SECRET must be set');
   const res = await realFetch(`${url}/rest/v1/rpc/${name}`, {
     method: 'POST',
     headers: { apikey: key, 'Content-Type': 'application/json' }, // a publishable key goes in apikey only, never as a Bearer token
-    body: JSON.stringify({ p_secret: secret, ...args }),
+    body: JSON.stringify(secret ? { p_secret: auto, ...args } : args),
   });
   if (!res.ok) throw new Error(`${name} failed: HTTP ${res.status}`);
   // A function that returns nothing answers with an empty body.
   const text = await res.text();
   return (text ? JSON.parse(text) : null) as T;
+}
+const rpc = <T>(name: string, args: Record<string, unknown>) => call<T>(name, args);
+
+/**
+ * Draws every card with the generator's own code in a headless browser (the built app at /?auto-cards) and saves it
+ * into the request's workspace, then opens the owner check, which emails "Cards ready for your check".
+ * Skipped when the workspace already has cards or is being checked. Returns a line for the draft email.
+ */
+async function makeCards(id: string, project: Project): Promise<string> {
+  const key = await rpc<string | null>('tm_auto_cards_key', { p_request: id });
+  if (!key) return 'Cards: not made automatically, because the workspace already has cards or is being checked.';
+  let made = 0;
+  try {
+    await drawAll(project, async (c) => {
+      await call('tm_push_territory', { p_key: key, p_number: c.number, p_name: c.name, p_map_url: c.mapUrl, p_image: c.image, p_thumb: c.thumb, p_boundary: c.boundary }, false);
+      await call('tm_push_points', { p_key: key, p_number: c.number, p_points: c.landmarks ?? [] }, false);
+      made++;
+    });
+  } catch (e) {
+    return `Cards: stopped after ${made} of ${project.territories.length} (${e instanceof Error ? e.message : e}). Only those are in the workspace; make the rest in the generator.`;
+  }
+  const n = await rpc<number>('tm_auto_cards_done', { p_request: id });
+  console.log(`cards: ${n} in the workspace`);
+  return `Cards: ${n} made automatically, with landmarks on the borders. They wait for your check in the workspace.`;
+}
+
+/** Serves the built app (npm run build first), opens /?auto-cards headless and hands each drawn card to `onCard`. */
+async function drawAll(project: Project, onCard: (c: DrawnCard) => Promise<void>) {
+  const [{ chromium }, { preview }] = await Promise.all([import('playwright'), import('vite')]);
+  const server = await preview({ preview: { port: 4173 }, logLevel: 'silent' });
+  // MapLibre needs WebGL: a headless browser gets it from the software renderer. PW_CHANNEL=chrome uses an installed Chrome.
+  const browser = await chromium.launch({ channel: process.env.PW_CHANNEL || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await page.goto(`${server.resolvedUrls?.local[0] ?? 'http://localhost:4173/'}?auto-cards`);
+    await page.waitForFunction(() => 'tmDrawCard' in window, null, { timeout: 60_000 });
+    for (const [i, t] of project.territories.entries()) {
+      const c = await page.evaluate(([t, s]) => (window as unknown as { tmDrawCard: typeof drawCard }).tmDrawCard(t, s), [t, project.settings] as const);
+      await onCard(c);
+      if ((i + 1) % 10 === 0) console.log(`cards: ${i + 1} of ${project.territories.length}`);
+    }
+  } finally {
+    await browser.close();
+    await server.close();
+  }
 }
 
 const [arg, path] = process.argv.slice(2);
@@ -71,6 +125,11 @@ if (arg === '--file') {
   const out = await draft(new File([readFileSync(path)], path.replace(/^.*[\\/]/, '')), '', process.env.DETAILS, path.replace(/\.km[lz]$/i, '.osm.json')); // DETAILS='[Territories: 60+]' tries a request's wishes
   writeFileSync(path.replace(/\.km[lz]$/i, '.draft.kml'), out.kml);
   writeFileSync(path.replace(/\.km[lz]$/i, '.draft.txt'), out.text);
+  const dir = process.env.CARDS_DIR;
+  if (dir) {
+    mkdirSync(dir, { recursive: true });
+    await drawAll(out.project, async (c) => writeFileSync(join(dir, `${c.number}.${c.image.startsWith('data:image/webp') ? 'webp' : 'jpg'}`), Buffer.from(c.image.split(',')[1], 'base64')));
+  }
 } else if (arg === '--queue') {
   // Scheduled run: draft every request still queued (one that no dispatch started). Without the secret yet, do nothing.
   if (!process.env.TM_AUTO_SECRET) console.log('TM_AUTO_SECRET is not set yet; nothing to do');
@@ -88,7 +147,9 @@ async function draftRequest(id: string) {
   }
   try {
     const out = await draft(new File([Buffer.from(req.data, 'base64')], req.name), req.congregation, req.details);
-    await rpc('tm_auto_draft_save', { p_request: id, p_kml: out.kml, p_summary: out.text });
+    // The cards first, so the draft email can say they are already in the workspace.
+    const cards = await makeCards(id, out.project).catch((e: unknown) => `Cards: not made automatically (${e instanceof Error ? e.message : e}).`);
+    await rpc('tm_auto_draft_save', { p_request: id, p_kml: out.kml, p_summary: `${out.text}\n\n${cards}` });
   } catch (e) {
     // Tell the owner, so a failed draft never goes unnoticed; the message has no names in it.
     await rpc('tm_auto_draft_save', { p_request: id, p_kml: null, p_summary: `The automatic draft failed: ${e instanceof Error ? e.message : e}` });
