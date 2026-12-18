@@ -18,7 +18,7 @@ type Pushed = { key: string; fps: Record<string, string> };
 
 /** What a card shows: when this changes, the card must be redrawn and pushed. Tokens and keys do not change a card. */
 export function fingerprint(t: Territory, s: Settings): string {
-  const { pushKey: _p, namingToken: _n, requestId: _r, ...card } = s;
+  const { pushKey: _p, namingToken: _n, requestId: _r, workspaceId: _w, ...card } = s;
   const text = JSON.stringify([PUSH_VERSION, t.number, t.locality, t.geometry, t.landmarks ?? [], t.mapUrl ?? '', card]);
   let h = 0x811c9dc5; // FNV-1a: a short, stable fingerprint, not a security hash
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
@@ -30,6 +30,10 @@ export const changed = (p: Project, pushed: Pushed | undefined) =>
 
 /** Numbers pushed before that the project no longer has: those cards leave the workspace. */
 export const goneNumbers = (p: Project, fps: Record<string, string>) => Object.keys(fps).filter((n) => !p.territories.some((t) => t.number === n));
+
+/** Cards already in the workspace as they are here (a workspace just opened in the generator): record them as pushed. */
+export const markPushed = (p: Project, numbers: string[]) =>
+  set(PUSHED, { key: p.settings.pushKey, fps: Object.fromEntries(p.territories.filter((t) => numbers.includes(t.number)).map((t) => [t.number, fingerprint(t, p.settings)])) });
 
 /** Right after a full save from the generator every card is already in the workspace: record them as pushed. */
 export const markAllPushed = (p: Project, key: string) => set(PUSHED, { key, fps: Object.fromEntries(p.territories.map((t) => [t.number, fingerprint(t, { ...p.settings, pushKey: key })])) });

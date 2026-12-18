@@ -270,6 +270,7 @@ export default function ReviewStep({ project, update, undoLast, undoAll, undoCou
   const shown = territories.filter((t) => !q || t.number.toLowerCase() === q || t.locality.toLowerCase().includes(q)).sort(byNumber);
   const unnamed = territories.filter((t) => !t.locality.trim()).length;
   const toCheck = territories.filter((t) => t.needsCheck).length;
+  const commented = territories.filter((t) => t.review?.comment);
   const dupNumbers = new Set(territories.map((t) => t.number).filter((n, i, a) => a.indexOf(n) !== i));
 
   if (!territories.length)
@@ -411,6 +412,17 @@ export default function ReviewStep({ project, update, undoLast, undoAll, undoCou
           <input className="search" placeholder="Find number or locality" value={filter} onChange={(e) => setFilter(e.target.value)} />
         </div>
         <p className="muted tiny">Click a territory on the map or in the list to select it; Shift/Ctrl-click to select several.</p>
+        {commented.length > 0 && (
+          <div className="hint" role="region" aria-label="Comments from the workspace">
+            <strong>Comments from the workspace ({commented.length})</strong>
+            {commented.map((t) => (
+              <button key={t.id} className="btn ghost comment" onClick={() => zoomTo(t.id)} title="Show this territory">
+                <b>{t.number}</b> {t.review!.comment}
+              </button>
+            ))}
+            <span className="muted tiny">Fix each one here or under Cards; changed cards go back to the workspace by themselves.</span>
+          </div>
+        )}
         <div className="tlist">
           {shown.map((t) => {
             // House-count warnings only make sense when the split aimed for equal houses.

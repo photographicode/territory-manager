@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
-import { listenForHandoff, type Incoming } from './handoff';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { listenForHandoff, type Incoming, type OpenedWorkspace } from './handoff';
 import { applyIncomingNames } from './incomingNames';
-import AutoPush from './autoPush';
+import AutoPush, { markPushed } from './autoPush';
+import { houseCounts, openWorkspace } from './workspaceOpen';
+import { useTask } from './task';
 import { useProject, type ProjectApi } from './store';
 import type { Stage } from './types';
 import { Icon, type IconName } from './icons';
@@ -25,7 +27,10 @@ const MANAGE: { id: Stage; label: string; icon: IconName }[] = [
 
 export default function App() {
   const api = useProject();
-  const { update } = api;
+  const { update, replace } = api;
+  const task = useTask();
+  const latest = useRef(api.project);
+  latest.current = api.project;
   const [page, setPage] = useState<Stage | null>(null);
   // A boundary file sent from the territory dashboard opens on the Boundary step.
   const [incoming, setIncoming] = useState<Incoming | null>(null);
@@ -57,9 +62,26 @@ export default function App() {
           setPage('links');
           setTimeout(() => alert(`${set} map link${set === 1 ? '' : 's'} added or changed; ${links.length - set} already matched.`), 0);
         },
+        // A workspace's cards (territory site → workspace → Edit in generator): its project replaces this one, which is kept.
+        (w) => void open(w),
       ) : undefined,
-    [update, loaded],
+    [update, loaded], // open() reads the latest project through a ref
   );
+  async function open(w: OpenedWorkspace) {
+    try {
+      const r = await openWorkspace(latest.current!, w);
+      // Before the project is shown, so the cards already in the workspace are not pushed back to it.
+      await markPushed(r.project, r.pushed);
+      replace(r.project);
+      setPage('review');
+      setTimeout(() => alert(r.note), 0);
+      if (!r.project.territories.some((t) => !t.buildings)) return;
+      const counts = await task.run(`Counting the houses of ${w.name}`, (report, signal) => houseCounts(r.project, report, signal), { cancellable: true });
+      if (counts) update((p) => ({ ...p, territories: p.territories.map((t) => (counts[t.id] === undefined ? t : { ...t, buildings: counts[t.id] })) }));
+    } catch (e) {
+      alert(`The workspace could not be opened here: ${e instanceof Error ? e.message : e}`);
+    }
+  }
   if (!api.project) return <div className="loading">Loading…</div>;
   const p = api.project;
   const current: Stage = page ?? startPage(p);
@@ -92,13 +114,16 @@ export default function App() {
           {STEPS.map((s, i) => {
             const state = blockedBy(s.id, p) ? 'blocked' : stepState(s.id, p);
             return (
-              <button key={s.id} className={`step ${state}${s.id === current ? ' on' : ''}`} aria-current={s.id === current ? 'step' : undefined} onClick={() => setPage(s.id)}>
+              <Fragment key={s.id}>
+              {STEPS[i - 1]?.stage !== s.stage && <p className="side-stage">{s.stage}</p>}
+              <button className={`step ${state}${s.id === current ? ' on' : ''}`} aria-current={s.id === current ? 'step' : undefined} onClick={() => setPage(s.id)}>
                 <span className="step-dot">{state === 'done' ? <Icon name="check" size={14} /> : i + 1}</span>
                 <span className="step-text">
                   {s.label}
                   <small>{state === 'done' ? 'Done' : s.hint}</small>
                 </span>
               </button>
+              </Fragment>
             );
           })}
           <p className="side-label">Manage</p>
