@@ -28,6 +28,9 @@ export function fingerprint(t: Territory, s: Settings): string {
 export const changed = (p: Project, pushed: Pushed | undefined) =>
   p.territories.filter((t) => !pushed || pushed.key !== p.settings.pushKey || pushed.fps[t.number] !== fingerprint(t, p.settings));
 
+/** Numbers pushed before that the project no longer has: those cards leave the workspace. */
+export const goneNumbers = (p: Project, fps: Record<string, string>) => Object.keys(fps).filter((n) => !p.territories.some((t) => t.number === n));
+
 /** Right after a full save from the generator every card is already in the workspace: record them as pushed. */
 export const markAllPushed = (p: Project, key: string) => set(PUSHED, { key, fps: Object.fromEntries(p.territories.map((t) => [t.number, fingerprint(t, { ...p.settings, pushKey: key })])) });
 
@@ -76,8 +79,17 @@ export default function AutoPush({ project }: { project: Project }) {
         fps[t.number] = fingerprint(t, p.settings);
         await set(PUSHED, { key: p.settings.pushKey, fps });
       }
+      // Cards pushed before that the project no longer has (joined into another, deleted) leave the workspace too.
+      const gone = goneNumbers(p, fps);
+      let removed = '';
+      if (gone.length) {
+        const r = (await rpc('tm_push_remove', { p_key: p.settings.pushKey, p_numbers: gone })) as { removed: string[]; kept: string[] };
+        for (const n of gone) delete fps[n];
+        await set(PUSHED, { key: p.settings.pushKey, fps });
+        removed = `${r.removed.length ? ` Removed ${r.removed.join(', ')}.` : ''}${r.kept.length ? ` Kept ${r.kept.join(', ')}: already assigned, remove in the workspace.` : ''}`;
+      }
       setWaiting(0);
-      setNote(todo.length ? `${todo.length} card${todo.length === 1 ? '' : 's'} pushed at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : 'Up to date.');
+      setNote((todo.length ? `${todo.length} card${todo.length === 1 ? '' : 's'} pushed at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : 'Up to date.') + removed);
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
       if (/no longer valid/.test(m)) setStopped(m);
