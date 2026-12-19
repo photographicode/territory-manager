@@ -42,15 +42,18 @@ export function projectFor(
   });
   let project: Project;
   let note: string;
+  // The workspace's names and landmarks, as pushed and as the congregation's admin fixed them on the review link.
+  const named = w.territories.map((t) => ({ number: t.number, locality: placeholder(t) ? '' : t.name, points: t.points }));
   if (kept && numbers(kept.territories) === numbers(w.territories)) {
-    project = link(kept);
+    // shortcut: a change made here and not pushed yet (auto-push waits 5 minutes) is replaced by the workspace's; push first.
+    project = name(link(kept), named).project;
     note = `Opened your project for ${w.name} from this device, with the comments from the workspace.`;
   } else {
     // Default card settings, never the previous project's (its push key and card wording belong to another workspace).
     const territories: Territory[] = w.territories.map((t) => ({ id: uid(), number: t.number, locality: '', geometry: t.boundary, buildings: 0, ...(t.mapUrl ? { mapUrl: t.mapUrl } : {}) }));
     const base = link({ ...newProject(), settings: { ...defaultSettings(), congregation: w.name }, territories, finalized: true });
     if (territories.length) base.boundary = { type: 'Feature', properties: {}, geometry: mergeAreas(territories.map((t) => t.geometry)) };
-    project = name(base, w.territories.map((t) => ({ number: t.number, locality: placeholder(t) ? '' : t.name, points: t.points }))).project;
+    project = name(base, named).project;
     note =
       `Opened ${w.territories.length} cards from the workspace ${w.name}. Card text and colours are the defaults: check Print before you change a card.` +
       (kept ? ' The project for it on this device has other territory numbers, so it was not used; it is still kept.' : '');

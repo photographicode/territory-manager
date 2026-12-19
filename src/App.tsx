@@ -32,6 +32,8 @@ export default function App() {
   const latest = useRef(api.project);
   latest.current = api.project;
   const [page, setPage] = useState<Stage | null>(null);
+  // What a handoff from the territory site did. A banner, not alert(): a native dialog blocks the page and the house count behind it.
+  const [notice, setNotice] = useState('');
   // A boundary file sent from the territory dashboard opens on the Boundary step.
   const [incoming, setIncoming] = useState<Incoming | null>(null);
   // Say "ready" only once the saved project is loaded: names sent before that were dropped (update skips a null project).
@@ -52,7 +54,7 @@ export default function App() {
             return r.project;
           }, true);
           setPage('cards');
-          setTimeout(() => alert(note), 0);
+          setNotice(note);
         },
         // My Maps links made on the owner's computer (owner home → Send map links to the generator), by number (undoable).
         (links) => {
@@ -60,7 +62,7 @@ export default function App() {
           let set = 0;
           update((p) => ({ ...p, territories: p.territories.map((t) => (by.has(t.number) && t.mapUrl !== by.get(t.number) ? (set++, { ...t, mapUrl: by.get(t.number) }) : t)) }), true);
           setPage('links');
-          setTimeout(() => alert(`${set} map link${set === 1 ? '' : 's'} added or changed; ${links.length - set} already matched.`), 0);
+          setNotice(`${set} map link${set === 1 ? '' : 's'} added or changed; ${links.length - set} already matched.`);
         },
         // A workspace's cards (territory site → workspace → Edit in generator): its project replaces this one, which is kept.
         (w) => void open(w),
@@ -74,12 +76,12 @@ export default function App() {
       await markPushed(r.project, r.pushed);
       replace(r.project);
       setPage('review');
-      setTimeout(() => alert(r.note), 0);
+      setNotice(r.note);
       if (!r.project.territories.some((t) => !t.buildings)) return;
       const counts = await task.run(`Counting the houses of ${w.name}`, (report, signal) => houseCounts(r.project, report, signal), { cancellable: true });
       if (counts) update((p) => ({ ...p, territories: p.territories.map((t) => (counts[t.id] === undefined ? t : { ...t, buildings: counts[t.id] })) }));
     } catch (e) {
-      alert(`The workspace could not be opened here: ${e instanceof Error ? e.message : e}`);
+      setNotice(`The workspace could not be opened here: ${e instanceof Error ? e.message : e}`);
     }
   }
   if (!api.project) return <div className="loading">Loading…</div>;
@@ -97,7 +99,7 @@ export default function App() {
           </span>
           <div>
             <strong>Territory Studio</strong>
-            <small>{p.settings.congregation ? `${p.settings.congregation} congregation` : 'New project'}</small>
+            <small>{!p.settings.congregation ? 'New project' : /congregation$/i.test(p.settings.congregation.trim()) ? p.settings.congregation : `${p.settings.congregation} congregation`}</small>
           </div>
         </div>
         <nav className="side-nav" aria-label="Pages">
@@ -137,6 +139,14 @@ export default function App() {
         <AutoPush project={p} />
       </aside>
       <main className="body">
+        {notice && (
+          <div className="hint notice-bar" role="status">
+            <span>{notice}</span>
+            <button className="btn ghost" onClick={() => setNotice('')}>
+              Close
+            </button>
+          </div>
+        )}
         {current === 'dashboard' && <Dashboard {...props} />}
         {step && (
           <StepFrame key={step} step={step} project={p} go={setPage}>

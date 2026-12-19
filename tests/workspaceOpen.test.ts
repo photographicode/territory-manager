@@ -66,7 +66,16 @@ describe('opening a workspace in the generator', () => {
 
   it('pushes a card that differs from the workspace', () => {
     const own = projectFor(opened(), undefined).project;
-    const edited: Project = { ...own, territories: own.territories.map((t): Territory => (t.number === '1' ? { ...t, locality: 'North Hill East' } : t)) };
+    const edited: Project = { ...own, territories: own.territories.map((t): Territory => (t.number === '1' ? { ...t, geometry: square(0.5) } : t)) };
     expect(projectFor(opened(), edited).pushed).toEqual(['2']);
+  });
+
+  it("takes the workspace's names and landmarks onto this device's project (the admin may have fixed them)", () => {
+    const own = projectFor(opened(), undefined).project;
+    const old: Project = { ...own, territories: own.territories.map((t): Territory => (t.number === '1' ? { ...t, locality: 'Old name', landmarks: [] } : t)) };
+    const fixed = opened({ territories: [{ ...opened().territories[0], name: 'Hospital Road', points: [{ name: 'Clock tower', lng: 0.004, lat: 0 }] }, opened().territories[1]] });
+    const t1 = projectFor(fixed, old).project.territories[0];
+    expect(t1.locality).toBe('Hospital Road');
+    expect(t1.landmarks?.map((l) => l.text)).toEqual(['Clock tower']);
   });
 });
