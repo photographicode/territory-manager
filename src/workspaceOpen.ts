@@ -67,7 +67,7 @@ export function projectFor(
       return s && (s.comment || s.ok) ? { ...rest, review: { comment: s.comment, ok: s.ok } } : rest;
     }),
   };
-  const pushed = project.territories.filter((t) => by.has(t.number) && sameAsWorkspace(t, project, by.get(t.number)!)).map((t) => t.number);
+  const pushed = project.territories.filter((t) => by.has(t.number) && !by.get(t.number)!.stale && sameAsWorkspace(t, project, by.get(t.number)!)).map((t) => t.number);
   const comments = project.territories.filter((t) => t.review?.comment).length;
   if (comments) note += ` ${comments} card${comments === 1 ? ' has a comment' : 's have comments'}: see Review.`;
   return { project, pushed, note };
