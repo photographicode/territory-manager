@@ -63,8 +63,13 @@ export default function AutoPush({ project }: { project: Project }) {
 
   useEffect(() => {
     if (!key) return;
+    // Opening a workspace replaces the key at once: the old key's answer (no longer valid) must not stop the new one.
+    let live = true;
     setStopped('');
-    rpc('tm_push_workspace', { p_key: key }).then((n) => setWorkspace(String(n)), (e: Error) => setStopped(e.message));
+    rpc('tm_push_workspace', { p_key: key }).then((n) => live && setWorkspace(String(n)), (e: Error) => live && setStopped(e.message));
+    return () => {
+      live = false;
+    };
   }, [key]);
 
   const push = useCallback(async () => {
