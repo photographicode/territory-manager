@@ -77,5 +77,8 @@ describe('opening a workspace in the generator', () => {
     const t1 = projectFor(fixed, old).project.territories[0];
     expect(t1.locality).toBe('Hospital Road');
     expect(t1.landmarks?.map((l) => l.text)).toEqual(['Clock tower']);
+    // Its picture still shows the old name: the workspace says so, and it is pushed again.
+    const stale = opened({ territories: [{ ...opened().territories[0], stale: true }, opened().territories[1]] });
+    expect(projectFor(stale, projectFor(opened(), undefined).project).pushed).toEqual(['2']);
   });
 });

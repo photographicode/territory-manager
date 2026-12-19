@@ -78,6 +78,8 @@ export interface OpenedTerritory {
   points: { name: string; lng: number; lat: number }[];
   comment: string;
   ok: boolean;
+  /** The admin fixed its name or landmarks after its picture was made: redraw and push it. */
+  stale?: boolean;
 }
 /** A workspace's cards, sent by the territory site's "Edit in generator" with a fresh push key. */
 export interface OpenedWorkspace {
@@ -100,7 +102,7 @@ export function parseWorkspace(e: Pick<MessageEvent, 'origin' | 'data'>): Opened
   const d = e.data as { type?: unknown; workspace?: unknown; name?: unknown; request?: unknown; state?: unknown; key?: unknown; territories?: unknown } | null;
   if (!d || d.type !== OPEN || typeof d.workspace !== 'string' || !UUID.test(d.workspace) || typeof d.key !== 'string' || !/^[0-9a-f]{64}$/.test(d.key)) return null;
   if (!Array.isArray(d.territories) || d.territories.length > 1000) return null;
-  const territories = d.territories.flatMap((t: { number?: unknown; name?: unknown; mapUrl?: unknown; boundary?: unknown; points?: unknown; comment?: unknown; ok?: unknown }) => {
+  const territories = d.territories.flatMap((t: { number?: unknown; name?: unknown; mapUrl?: unknown; boundary?: unknown; points?: unknown; comment?: unknown; ok?: unknown; stale?: unknown }) => {
     const number = str(t?.number, 20);
     if (!number || !areaOk(t.boundary as Area)) return [];
     const points = (Array.isArray(t.points) ? t.points : [])
@@ -108,7 +110,7 @@ export function parseWorkspace(e: Pick<MessageEvent, 'origin' | 'data'>): Opened
       .filter((p: { lng?: unknown; lat?: unknown; name?: unknown }) => finite(p?.lng) && finite(p?.lat) && str(p.name, 80))
       .map((p: { name: string; lng: number; lat: number }) => ({ name: str(p.name, 80), lng: p.lng, lat: p.lat }));
     const mapUrl = str(t.mapUrl, 2000);
-    return [{ number, name: str(t.name, 150), mapUrl: /^https:\/\/\S+$/.test(mapUrl) ? mapUrl : '', boundary: t.boundary as Area, points, comment: str(t.comment, 2000), ok: t.ok === true }];
+    return [{ number, name: str(t.name, 150), mapUrl: /^https:\/\/\S+$/.test(mapUrl) ? mapUrl : '', boundary: t.boundary as Area, points, comment: str(t.comment, 2000), ok: t.ok === true, stale: t.stale === true }];
   });
   const request = typeof d.request === 'string' && UUID.test(d.request) ? d.request : undefined;
   return { workspace: d.workspace, name: str(d.name, 150), request, state: str(d.state, 20), key: d.key, territories };
