@@ -80,5 +80,10 @@ describe('opening a workspace in the generator', () => {
     // Its picture still shows the old name: the workspace says so, and it is pushed again.
     const stale = opened({ territories: [{ ...opened().territories[0], stale: true }, opened().territories[1]] });
     expect(projectFor(stale, projectFor(opened(), undefined).project).pushed).toEqual(['2']);
+    // Without this device's project the card settings are the defaults: the stale card waits for Redraw.
+    const fresh = projectFor(stale, undefined);
+    expect(fresh.pushed).toEqual(['1', '2']);
+    expect(fresh.held).toEqual(['1']);
+    expect(fresh.note).toContain('press Redraw');
   });
 });

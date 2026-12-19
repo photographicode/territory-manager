@@ -35,18 +35,20 @@ export function projectFor(
   w: OpenedWorkspace,
   kept: Project | undefined,
   name: (p: Project, n: NamedTerritory[]) => { project: Project } = applyIncomingNames,
-): { project: Project; pushed: string[]; note: string } {
+): { project: Project; pushed: string[]; held: string[]; note: string } {
   const link = (p: Project): Project => ({
     ...p,
     settings: { ...p.settings, workspaceId: w.workspace, requestId: w.request ?? p.settings.requestId, pushKey: w.key, congregation: p.settings.congregation || w.name },
   });
   let project: Project;
   let note: string;
+  let own = false;
   // The workspace's names and landmarks, as pushed and as the congregation's admin fixed them on the review link.
   const named = w.territories.map((t) => ({ number: t.number, locality: placeholder(t) ? '' : t.name, points: t.points }));
   if (kept && numbers(kept.territories) === numbers(w.territories)) {
     // shortcut: a change made here and not pushed yet (auto-push waits 5 minutes) is replaced by the workspace's; push first.
     project = name(link(kept), named).project;
+    own = true;
     note = `Opened your project for ${w.name} from this device, with the comments from the workspace.`;
   } else {
     // Default card settings, never the previous project's (its push key and card wording belong to another workspace).
@@ -67,10 +69,14 @@ export function projectFor(
       return s && (s.comment || s.ok) ? { ...rest, review: { comment: s.comment, ok: s.ok } } : rest;
     }),
   };
-  const pushed = project.territories.filter((t) => by.has(t.number) && !by.get(t.number)!.stale && sameAsWorkspace(t, project, by.get(t.number)!)).map((t) => t.number);
+  // A stale card is redrawn at once only with this device's own card settings; with the defaults it waits for "Redraw".
+  const stale = project.territories.filter((t) => by.get(t.number)?.stale).map((t) => t.number);
+  const held = own ? [] : stale;
+  const pushed = project.territories.filter((t) => by.has(t.number) && !(own && by.get(t.number)!.stale) && sameAsWorkspace(t, project, by.get(t.number)!)).map((t) => t.number);
   const comments = project.territories.filter((t) => t.review?.comment).length;
   if (comments) note += ` ${comments} card${comments === 1 ? ' has a comment' : 's have comments'}: see Review.`;
-  return { project, pushed, note };
+  if (held.length) note += ` Card${held.length === 1 ? '' : 's'} ${held.join(', ')}: the admin fixed the name or landmarks, but the picture still shows the old text. Check the card wording on Print, then press Redraw.`;
+  return { project, pushed, held, note };
 }
 
 /** Keeps the open project on this device when another workspace is opened, then builds the opened one. */

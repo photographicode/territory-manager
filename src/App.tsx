@@ -34,6 +34,8 @@ export default function App() {
   const [page, setPage] = useState<Stage | null>(null);
   // What a handoff from the territory site did. A banner, not alert(): a native dialog blocks the page and the house count behind it.
   const [notice, setNotice] = useState('');
+  // Stale cards of a workspace opened without this device's project: redrawn only when the owner says so (default wording).
+  const [held, setHeld] = useState<{ cards: string[]; pushed: string[] }>({ cards: [], pushed: [] });
   // A boundary file sent from the territory dashboard opens on the Boundary step.
   const [incoming, setIncoming] = useState<Incoming | null>(null);
   // Say "ready" only once the saved project is loaded: names sent before that were dropped (update skips a null project).
@@ -77,6 +79,7 @@ export default function App() {
       replace(r.project);
       setPage('review');
       setNotice(r.note);
+      setHeld({ cards: r.held, pushed: r.pushed });
       if (!r.project.territories.some((t) => !t.buildings)) return;
       const counts = await task.run(`Counting the houses of ${w.name}`, (report, signal) => houseCounts(r.project, report, signal), { cancellable: true });
       if (counts) update((p) => ({ ...p, territories: p.territories.map((t) => (counts[t.id] === undefined ? t : { ...t, buildings: counts[t.id] })) }));
@@ -142,6 +145,20 @@ export default function App() {
         {notice && (
           <div className="hint notice-bar" role="status">
             <span>{notice}</span>
+            {held.cards.length > 0 && (
+              <button
+                className="btn primary"
+                onClick={async () => {
+                  const p = latest.current!;
+                  await markPushed(p, held.pushed.filter((n) => !held.cards.includes(n)));
+                  setHeld({ cards: [], pushed: [] });
+                  setNotice(`Card${held.cards.length === 1 ? '' : 's'} ${held.cards.join(', ')} will be redrawn and sent in a few minutes.`);
+                  replace({ ...p });
+                }}
+              >
+                Redraw {held.cards.length} card{held.cards.length === 1 ? '' : 's'}
+              </button>
+            )}
             <button className="btn ghost" onClick={() => setNotice('')}>
               Close
             </button>
